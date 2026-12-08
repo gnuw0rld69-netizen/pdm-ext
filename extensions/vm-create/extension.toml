@@ -1,0 +1,10 @@
+id = "vm-create"
+name = "Create VM"
+version = "0.1.0"
+abi = 1
+pdm_compat = ">=1.2,<1.3"
+enabled = true
+# Opening the page needs Resource.Audit. Creating still checks Resource.Create on that remote.
+access = "Resource.Audit"
+bridge = "pve-qemu-create"
+ui = "ui/index.html"

@@ -1,0 +1,11 @@
+# Separate from the root workspace so an extension release does not bump the core version.
+# The root Cargo.toml excludes this directory. Build with --manifest-path, not from the root workspace.
+
+[workspace]
+resolver = "2"
+members = [
+    "pdm-ext-abi",
+    "pdm-ext-manager",
+    "pdm-ext-cli",
+    "examples/hello",
+]

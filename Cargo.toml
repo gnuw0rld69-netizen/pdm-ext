@@ -12,6 +12,9 @@ exclude = [ "build" ]
 
 [workspace]
 resolver = "2"
+# Extensions have their own versions and must not join this workspace, or a drop-in would have to
+# bump debian/changelog together with the core.
+exclude = ["extensions"]
 members = [
     "lib/pdm-buildcfg",
 

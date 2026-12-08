@@ -23,6 +23,9 @@ pub use administration::ServerAdministration;
 mod certificates;
 pub use certificates::CertificatesPanel;
 
+mod extensions;
+pub use extensions::ExtensionsPanel;
+
 mod configuration;
 pub use configuration::{AccessControl, SystemConfiguration};
 

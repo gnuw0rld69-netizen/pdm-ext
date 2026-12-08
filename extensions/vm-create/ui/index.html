@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Create VM</title>
+  <style>
+    body { font: 14px/1.4 sans-serif; margin: 1rem 1.25rem; color: #222; }
+    h1 { font-size: 1.25rem; margin: 0 0 0.25rem; }
+    p.note { color: #555; margin-top: 0; }
+    label { display: block; margin: 0.6rem 0 0.15rem; }
+    input, select, textarea { width: 100%; max-width: 36rem; box-sizing: border-box; }
+    textarea { min-height: 6rem; font-family: ui-monospace, monospace; }
+    button { margin-top: 0.8rem; margin-right: 0.4rem; }
+    pre { background: #f4f4f4; padding: 0.6rem; overflow: auto; max-width: 48rem; }
+    .tabs button { margin-top: 0; }
+    .tabs button[aria-pressed="true"] { font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h1>Create VM</h1>
+  <p class="note">Creates a QEMU virtual machine on a connected Proxmox VE remote. The request uses PDM's token only after Resource.Create is checked on that remote. Passthrough and restore are not forwarded.</p>
+  <div class="tabs">
+    <button type="button" id="tab-create" aria-pressed="true">Create</button>
+    <button type="button" id="tab-clone" aria-pressed="false">Clone</button>
+  </div>
+
+  <form id="create">
+    <label>Remote <select id="remote" required></select></label>
+    <label>Node <select id="node" required></select></label>
+    <label>VMID <input id="vmid" type="number" min="100" max="999999999" required></label>
+    <label>Name <input id="name" required></label>
+    <label>OS type
+      <select id="ostype">
+        <option value="l26">Linux 2.6/3.x/4.x/5.x/6.x</option>
+        <option value="win11">Microsoft Windows 11 / 2022 / 2025</option>
+        <option value="win10">Microsoft Windows 10 / 2016 / 2019</option>
+        <option value="other">Other</option>
+      </select>
+    </label>
+    <label>Memory (MiB) <input id="memory" type="number" min="16" value="2048" required></label>
+    <label>Cores <input id="cores" type="number" min="1" value="2" required></label>
+    <label>Sockets <input id="sockets" type="number" min="1" value="1" required></label>
+    <label>Disk storage <select id="disk-storage"></select></label>
+    <label>Disk size (GiB) <input id="disk-size" type="number" min="1" value="32"></label>
+    <label>ISO storage <select id="iso-storage"></select></label>
+    <label>ISO <select id="iso"><option value="">none</option></select></label>
+    <label>Bridge <select id="bridge"></select></label>
+    <label>BIOS
+      <select id="bios">
+        <option value="seabios">SeaBIOS</option>
+        <option value="ovmf">OVMF (UEFI)</option>
+      </select>
+    </label>
+    <label>Machine
+      <select id="machine">
+        <option value="q35">q35</option>
+        <option value="pc">pc (i440fx)</option>
+      </select>
+    </label>
+    <label>SCSI controller
+      <select id="scsihw">
+        <option value="virtio-scsi-single">VirtIO SCSI single</option>
+        <option value="virtio-scsi-pci">VirtIO SCSI</option>
+        <option value="lsi">LSI</option>
+      </select>
+    </label>
+    <label>Extra allowlisted parameters (JSON object)
+      <textarea id="extra" placeholder='{"agent": "1", "tags": "web"}'></textarea>
+    </label>
+    <button type="submit">Create</button>
+  </form>
+
+  <form id="clone" hidden>
+    <label>Remote <select id="clone-remote" required></select></label>
+    <label>Node <select id="clone-node" required></select></label>
+    <label>Source VMID <input id="clone-source" type="number" min="100" required></label>
+    <label>New VMID <input id="clone-newid" type="number" min="100" required></label>
+    <label>Name <input id="clone-name"></label>
+    <label>Full clone <input id="clone-full" type="checkbox" checked></label>
+    <label>Target storage <input id="clone-storage" placeholder="optional"></label>
+    <button type="submit">Clone</button>
+  </form>
+
+  <form id="start">
+    <label>Start after create is a separate call and needs Resource.PowerManagement on the new guest.</label>
+    <label>Remote <input id="start-remote" required></label>
+    <label>Node <input id="start-node" required></label>
+    <label>VMID <input id="start-vmid" type="number" min="100" required></label>
+    <button type="submit">Start</button>
+  </form>
+
+  <pre id="out"></pre>
+  <script>
+    var API = "/api2/json/ext/vm-create/api/bridge";
+    function show(value) { document.getElementById("out").textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2); }
+    function api(path, options) {
+      options = options || {};
+      options.credentials = "same-origin";
+      options.headers = Object.assign({ "Accept": "application/json" }, options.headers || {});
+      return fetch(API + path, options).then(function (response) {
+        return response.text().then(function (text) {
+          if (!response.ok) throw new Error(text || response.statusText);
+          try { return JSON.parse(text); } catch (e) { return text; }
+        });
+      });
+    }
+    function fill(select, items, value, label) {
+      var current = select.value;
+      select.innerHTML = "";
+      items.forEach(function (item) {
+        var option = document.createElement("option");
+        option.value = value(item);
+        option.textContent = label(item);
+        select.appendChild(option);
+      });
+      if (current) select.value = current;
+    }
+    function list(data) { return Array.isArray(data) ? data : (data && data.data) || []; }
+    function loadRemotes() {
+      return fetch("/api2/json/remotes", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (data) {
+        var remotes = list(data).filter(function (remote) { return remote.type === "pve" || remote.ty === "pve"; });
+        ["remote", "clone-remote"].forEach(function (id) {
+          fill(document.getElementById(id), remotes, function (r) { return r.id || r.remote; }, function (r) { return r.id || r.remote; });
+        });
+        return document.getElementById("remote").value;
+      });
+    }
+    function loadNodes(remote, select) {
+      if (!remote) return Promise.resolve();
+      return api("/nodes?remote=" + encodeURIComponent(remote)).then(function (data) {
+        fill(select, list(data), function (n) { return n.node; }, function (n) { return n.node; });
+      });
+    }
+    function loadCreateDeps() {
+      var remote = document.getElementById("remote").value;
+      var node = document.getElementById("node").value;
+      if (!remote) return;
+      api("/nextid?remote=" + encodeURIComponent(remote)).then(function (data) {
+        var id = data && (data.data || data);
+        if (typeof id === "number" || typeof id === "string") document.getElementById("vmid").value = id;
+      }).catch(function () {});
+      if (!node) return;
+      api("/storages?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node)).then(function (data) {
+        var storages = list(data);
+        fill(document.getElementById("disk-storage"), storages, function (s) { return s.storage; }, function (s) { return s.storage; });
+        fill(document.getElementById("iso-storage"), storages, function (s) { return s.storage; }, function (s) { return s.storage; });
+        loadIsos();
+      }).catch(show);
+      api("/networks?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node)).then(function (data) {
+        fill(document.getElementById("bridge"), list(data), function (n) { return n.iface; }, function (n) { return n.iface; });
+      }).catch(show);
+    }
+    function loadIsos() {
+      var remote = document.getElementById("remote").value;
+      var node = document.getElementById("node").value;
+      var storage = document.getElementById("iso-storage").value;
+      var select = document.getElementById("iso");
+      select.innerHTML = "<option value=''>none</option>";
+      if (!remote || !node || !storage) return;
+      api("/content?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node) + "&storage=" + encodeURIComponent(storage) + "&content=iso").then(function (data) {
+        list(data).forEach(function (item) {
+          var option = document.createElement("option");
+          option.value = item.volid;
+          option.textContent = item.volid;
+          select.appendChild(option);
+        });
+      }).catch(show);
+    }
+    document.getElementById("remote").addEventListener("change", function () {
+      loadNodes(this.value, document.getElementById("node")).then(loadCreateDeps).catch(show);
+    });
+    document.getElementById("node").addEventListener("change", loadCreateDeps);
+    document.getElementById("iso-storage").addEventListener("change", loadIsos);
+    document.getElementById("clone-remote").addEventListener("change", function () {
+      loadNodes(this.value, document.getElementById("clone-node")).catch(show);
+    });
+    document.getElementById("tab-create").addEventListener("click", function () {
+      document.getElementById("create").hidden = false;
+      document.getElementById("clone").hidden = true;
+      this.setAttribute("aria-pressed", "true");
+      document.getElementById("tab-clone").setAttribute("aria-pressed", "false");
+    });
+    document.getElementById("tab-clone").addEventListener("click", function () {
+      document.getElementById("create").hidden = true;
+      document.getElementById("clone").hidden = false;
+      this.setAttribute("aria-pressed", "true");
+      document.getElementById("tab-create").setAttribute("aria-pressed", "false");
+    });
+    document.getElementById("create").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var params = {
+        vmid: Number(document.getElementById("vmid").value),
+        name: document.getElementById("name").value,
+        ostype: document.getElementById("ostype").value,
+        memory: Number(document.getElementById("memory").value),
+        cores: Number(document.getElementById("cores").value),
+        sockets: Number(document.getElementById("sockets").value),
+        bios: document.getElementById("bios").value,
+        machine: document.getElementById("machine").value,
+        scsihw: document.getElementById("scsihw").value
+      };
+      var diskStorage = document.getElementById("disk-storage").value;
+      var diskSize = document.getElementById("disk-size").value;
+      if (diskStorage && diskSize) params.scsi0 = diskStorage + ":" + diskSize;
+      var iso = document.getElementById("iso").value;
+      if (iso) params.ide2 = iso + ",media=cdrom";
+      var bridge = document.getElementById("bridge").value;
+      if (bridge) params.net0 = "virtio,bridge=" + bridge;
+      if (params.scsi0 || params.ide2) params.boot = "order=" + (params.scsi0 ? "scsi0" : "") + (params.scsi0 && params.ide2 ? ";" : "") + (params.ide2 ? "ide2" : "");
+      var extra = document.getElementById("extra").value.trim();
+      if (extra) {
+        try { Object.assign(params, JSON.parse(extra)); }
+        catch (err) { show(String(err)); return; }
+      }
+      api("/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          remote: document.getElementById("remote").value,
+          node: document.getElementById("node").value,
+          params: params
+        })
+      }).then(show).catch(show);
+    });
+    document.getElementById("start").addEventListener("submit", function (event) {
+      event.preventDefault();
+      api("/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          remote: document.getElementById("start-remote").value,
+          node: document.getElementById("start-node").value,
+          vmid: Number(document.getElementById("start-vmid").value)
+        })
+      }).then(show).catch(show);
+    });
+    document.getElementById("clone").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var params = { newid: Number(document.getElementById("clone-newid").value), full: document.getElementById("clone-full").checked };
+      var name = document.getElementById("clone-name").value;
+      if (name) params.name = name;
+      var storage = document.getElementById("clone-storage").value;
+      if (storage) params.storage = storage;
+      api("/clone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          remote: document.getElementById("clone-remote").value,
+          node: document.getElementById("clone-node").value,
+          vmid: Number(document.getElementById("clone-source").value),
+          params: params
+        })
+      }).then(show).catch(show);
+    });
+    loadRemotes().then(function (remote) {
+      return loadNodes(remote, document.getElementById("node"));
+    }).then(loadCreateDeps).catch(show);
+  </script>
+</body>
+</html>

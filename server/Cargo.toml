@@ -87,6 +87,9 @@ pdm-api-types.workspace = true
 pdm-buildcfg.workspace = true
 pdm-config.workspace = true
 pdm-search.workspace = true
+# Not a workspace member: its version is independent of the core package version.
+pdm-ext-abi = { path = "../extensions/pdm-ext-abi" }
+pdm-ext-manager = { path = "../extensions/pdm-ext-manager" }
 
 pve-api-types = { workspace = true, features = [ "client" ] }
 pbs-api-types.workspace = true

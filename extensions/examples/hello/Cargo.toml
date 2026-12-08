@@ -1,0 +1,13 @@
+[package]
+name = "pdm-ext-hello"
+description = "Sample Proxmox Datacenter Manager extension"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3"
+
+[[bin]]
+name = "hello"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1.6", features = ["io-util", "macros", "net", "rt-multi-thread"] }

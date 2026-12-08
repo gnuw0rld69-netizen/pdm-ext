@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Hello</title>
+  <style>
+    body { font: 15px/1.4 sans-serif; margin: 1.5rem; color: #222; }
+    code { background: #f2f2f2; padding: 0.1rem 0.3rem; }
+  </style>
+</head>
+<body>
+  <h1>Hello</h1>
+  <p>This page is served by the extension seam. It does not replace a core view.</p>
+  <p>API: <code id="out">loading…</code></p>
+  <script>
+    fetch("/api2/json/ext/hello/api/ping", { credentials: "same-origin" })
+      .then(function (response) { return response.text(); })
+      .then(function (text) { document.getElementById("out").textContent = text; })
+      .catch(function (err) { document.getElementById("out").textContent = String(err); });
+  </script>
+</body>
+</html>

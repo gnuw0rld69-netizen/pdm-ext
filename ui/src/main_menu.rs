@@ -27,7 +27,9 @@ use crate::remotes::{DisabledRemote, RemotesPanel};
 use crate::renderer::remote_icon;
 use crate::sdn::ZoneTree;
 use crate::sdn::evpn::EvpnPanel;
-use crate::{AccessControl, CertificatesPanel, ServerAdministration, SystemConfiguration};
+use crate::{
+    AccessControl, CertificatesPanel, ExtensionsPanel, ServerAdministration, SystemConfiguration,
+};
 
 use pwt_macros::builder;
 
@@ -370,6 +372,22 @@ impl Component for PdmMainMenu {
                 "subscription-registry",
                 Some("fa fa-id-card"),
                 |_| SubscriptionRegistryProps::new().into(),
+            );
+        }
+        // Resource.Audit is enough to open an extension page such as VM creation. The list itself
+        // still refuses a caller with neither system nor resource audit.
+        if self.acl_context.check_privs(&["system"], PRIV_SYS_AUDIT)
+            || self
+                .acl_context
+                .any_privs_below(&["resource"], PRIV_RESOURCE_AUDIT)
+        {
+            register_view(
+                &mut menu,
+                &mut content,
+                tr!("Extensions"),
+                "extensions",
+                Some("fa fa-plug"),
+                |_| html! { <ExtensionsPanel/> },
             );
         }
 

@@ -1,0 +1,15 @@
+[package]
+name = "pdm-ext-cli"
+description = "Enable and check Proxmox Datacenter Manager extensions"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3"
+
+[[bin]]
+name = "pdm-ext"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+pdm-ext-abi = { path = "../pdm-ext-abi" }
+pdm-ext-manager = { path = "../pdm-ext-manager" }

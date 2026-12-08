@@ -15,6 +15,8 @@
 /docs/config/*/config.rst
 /docs/output
 /target
+/extensions/target
+/extensions/**/target
 /ui/dist
 /ui/proxmox-datacenter-manager-ui-[0-9].*/
 /ui/target

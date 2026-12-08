@@ -111,6 +111,9 @@ $(BUILDDIR):
 	rm -rf $@ $@.tmp
 	mkdir $@.tmp
 	cp -a debian/ server/ services/ cli/ lib/ docs/ defines.mk Makefile Cargo.toml $@.tmp
+	# The API crate path-depends on extensions/. Leave build output behind.
+	cp -a extensions $@.tmp/extensions
+	rm -rf $@.tmp/extensions/target $@.tmp/extensions/*/target
 	echo "git clone git://git.proxmox.com/git/$(PACKAGE).git\\ngit checkout $$(git rev-parse HEAD)" \
 	    > $@.tmp/debian/SOURCE
 	mv $@.tmp $@

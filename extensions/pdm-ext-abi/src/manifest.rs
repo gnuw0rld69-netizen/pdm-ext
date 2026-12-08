@@ -77,7 +77,7 @@ fn parse_bridges(text: &str) -> Result<Vec<String>, Error> {
 }
 
 impl ExtensionManifest {
-    pub fn parse(text: &str) -> Result<Self, ManifestError> {
+    pub fn parse(text: &str) -> Result<Self, Error> {
         let values = parse::parse_document(text)?;
         let id = parse::require_string(&values, "id")?;
         if !valid_id(&id) {
@@ -124,7 +124,7 @@ impl ExtensionManifest {
         })
     }
 
-    pub fn compatible_with(&self, core: CoreVersion) -> Result<bool, ManifestError> {
+    pub fn compatible_with(&self, core: CoreVersion) -> Result<bool, Error> {
         if self.abi != ABI_VERSION {
             return Ok(false);
         }
@@ -142,7 +142,7 @@ pub struct DropIn {
 }
 
 impl DropIn {
-    pub fn parse(id: &str, text: &str) -> Result<Self, ManifestError> {
+    pub fn parse(id: &str, text: &str) -> Result<Self, Error> {
         if !valid_id(id) {
             bail!("drop-in id '{id}' is not a valid extension id");
         }

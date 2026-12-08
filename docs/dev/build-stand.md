@@ -19,32 +19,67 @@ systemctl is-active proxmox-datacenter-api proxmox-datacenter-privileged-api
 curl -kfsS https://127.0.0.1:8443/api2/json/version
 ```
 
-## 1. Исходники
+## 1. Исходники и компилятор
 
 Не клонировать поверх `/usr/share`. Отдельный каталог:
 
 ```bash
 apt update
-apt install -y git build-essential
+apt install -y git build-essential cargo rustc dh-cargo lintian pkg-config libssl-dev
 git clone https://github.com/gnuw0rld69-netizen/pdm-ext.git /root/pdm-ext
 cd /root/pdm-ext
 ```
 
-Повторная сборка: `git pull` в том же каталоге.
-
-Зависимости сборки берутся из репозиториев стенда, отдельные crates.io для ядра не нужны:
+На установленном стенде PDM 1.2 обычно нет `cargo`: стоит только готовый пакет. Debian trixie даёт `rustc` 1.85. Пакеты из devel на момент сборки уже требуют новее: и 1.85, и 1.88 недостаточны (`proxmox-io` 1.3.0 не собирается на 1.88). Ставится текущий stable через rustup, системный `/usr/bin/cargo` не удаляется:
 
 ```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | \
+  sh -s -- -y --default-toolchain stable --profile minimal
+. /root/.cargo/env
+rustup default stable
+rustc --version
+```
+
+`dpkg-buildpackage` подменяет `CARGO_HOME`, и прокси из `~/.cargo/bin` тогда не видит toolchain. В `PATH` нужен каталог самого toolchain, не прокси rustup:
+
+```bash
+export PATH="/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:$PATH"
+hash -r
+rustc --version
+```
+
+Повторная сборка: `git pull` в том же каталоге.
+
+## 2. Репозиторий devel
+
+Репозиторий `pdm-no-subscription` содержит только собранные пакеты. Пакетов `librust-proxmox-*-dev` и `librust-pve-api-types-*-dev` в нём нет, поэтому `apt build-dep .` без devel завершается ошибкой `not installable`.
+
+Добавить официальный devel и поставить зависимости ядра:
+
+```bash
+cat > /etc/apt/sources.list.d/proxmox-devel.sources << 'EOF'
+Types: deb
+URIs: http://download.proxmox.com/debian/devel
+Suites: trixie
+Components: main
+Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+EOF
+apt update
+cd /root/pdm-ext
 apt build-dep -y .
 ```
 
-Если `apt build-dep` ругается, что пакета исходников нет, зависимости уже стоят вместе с PDM. Тогда достаточно `cargo` и `dh-cargo` из тех же репозиториев:
+`apt build-dep ui` на стенде не работает: в источниках нет строк `deb-src`. Зависимости интерфейса ставятся так:
 
 ```bash
-apt install -y dh-cargo cargo rustc lintian
+cd /root/pdm-ext/ui
+missing=$(dpkg-checkbuilddeps 2>&1 | sed -n 's/.*Unmet build dependencies: //p')
+if [ -n "$missing" ]; then apt install -y $missing; fi
 ```
 
-## 2. Пакеты ядра и интерфейса
+После сборки файл `proxmox-devel.sources` можно удалить, чтобы `apt upgrade` не подтягивал devel-пакеты.
+
+## 3. Пакеты ядра и интерфейса
 
 ```bash
 cd /root/pdm-ext
@@ -60,7 +95,7 @@ make deb
 
 Точные имена смотреть через `ls *.deb`.
 
-## 3. Установка поверх стенда
+## 4. Установка поверх стенда
 
 Локальная сборка имеет ту же версию, что и пакет из репозитория. Следующий `apt upgrade` затрёт бинарь ядра и снова уберёт мост. Перед установкой пакеты лучше удержать:
 
@@ -81,7 +116,7 @@ journalctl -u proxmox-datacenter-api -n 40 --no-pager
 
 Браузер нужно обновить с очисткой кэша: интерфейс — отдельный пакет, старый WASM останется в кэше.
 
-## 4. Расширение создания VM
+## 5. Расширение создания VM
 
 Утилита `pdm-ext` в пакет ядра не входит. Собрать её тем же компилятором стенда:
 

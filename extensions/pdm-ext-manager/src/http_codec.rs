@@ -64,12 +64,12 @@ pub fn encode_request(request: &ProxyRequest) -> Result<Vec<u8>, Error> {
         out.push_str(value);
         out.push_str("\r\n");
     }
-    if let Some(auth) = &request.auth_id
-        && header_value_safe(auth)
-    {
-        out.push_str("X-Pdm-Auth-Id: ");
-        out.push_str(auth);
-        out.push_str("\r\n");
+    if let Some(auth) = &request.auth_id {
+        if header_value_safe(auth) {
+            out.push_str("X-Pdm-Auth-Id: ");
+            out.push_str(auth);
+            out.push_str("\r\n");
+        }
     }
     if header_value_safe(&request.extension_id) {
         out.push_str("X-Pdm-Extension-Id: ");

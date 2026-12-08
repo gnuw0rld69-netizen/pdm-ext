@@ -95,16 +95,16 @@ impl ExtensionManifest {
         // Reject a range the checker cannot understand at load time, not at the first request.
         let _ = compat_matches(CoreVersion::parse("0.0.0")?, &pdm_compat)?;
         let ui = parse::optional_string(&values, "ui")?;
-        if let Some(ui) = &ui
-            && !relative_inside(ui)
-        {
-            bail!("ui path '{ui}' must stay inside the extension directory");
+        if let Some(ui) = &ui {
+            if !relative_inside(ui) {
+                bail!("ui path '{ui}' must stay inside the extension directory");
+            }
         }
         let command = parse::optional_string(&values, "command")?;
-        if let Some(command) = &command
-            && !relative_inside(command)
-        {
-            bail!("command path '{command}' must stay inside the extension directory");
+        if let Some(command) = &command {
+            if !relative_inside(command) {
+                bail!("command path '{command}' must stay inside the extension directory");
+            }
         }
         let bridge = match parse::optional_string(&values, "bridge")? {
             None => Vec::new(),
@@ -158,10 +158,10 @@ impl DropIn {
             Some(_) => bail!("root must be a string"),
             None => None,
         };
-        if let Some(root) = &root
-            && !root.is_absolute()
-        {
-            bail!("root must be an absolute path");
+        if let Some(root) = &root {
+            if !root.is_absolute() {
+                bail!("root must be an absolute path");
+            }
         }
         Ok(Self {
             id: id.to_string(),

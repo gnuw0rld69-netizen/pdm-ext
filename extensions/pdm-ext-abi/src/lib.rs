@@ -14,7 +14,7 @@ pub use bridge::{
     qemu_param_value_allowed,
 };
 pub use compat::{CoreVersion, compat_matches};
-pub use manifest::{DropIn, ExtensionManifest, LoadedExtension, ManifestError};
+pub use manifest::{DropIn, ExtensionManifest, LoadedExtension, ManifestError, confine};
 
 /// ABI this tree speaks. A manifest with a different `abi` is not loaded.
 pub const ABI_VERSION: u32 = 1;

@@ -125,14 +125,22 @@ fn proxy_extension(
         let id = required_id(&param)?;
         let ext = authorize(rpcenv.as_ref(), &id)?;
         let relative = relative_path(&param)?;
+        // RpcEnvironment is not Sync. Take what the await needs before the first one, or the
+        // handler future is not Send and the router refuses to compile it.
+        let access = Access::new(rpcenv.as_ref(), &pdm_application())?;
+        let caller = auth_id(rpcenv.as_ref()).ok().map(|id| id.to_string());
+        let method = parts.method.as_str().to_string();
+        let query = parts.uri.query().map(str::to_string);
+        let headers = forwardable_headers(&parts);
+        let body = read_limited(req_body).await?;
         if relative == "bridge" || relative.starts_with("bridge/") {
             return super::vm_bridge::handle(
-                rpcenv.as_ref(),
+                &access,
                 &ext.bridge,
-                parts.method.as_str(),
+                &method,
                 &relative,
-                parts.uri.query().unwrap_or(""),
-                &read_limited(req_body).await?,
+                query.as_deref().unwrap_or(""),
+                &body,
             )
             .await;
         }
@@ -141,17 +149,16 @@ fn proxy_extension(
         } else {
             format!("/{relative}")
         };
-        let body = read_limited(req_body).await?;
         let proxied = supervisor()
             .proxy(
                 &ext,
                 ProxyRequest {
-                    method: parts.method.as_str().to_string(),
+                    method,
                     path,
-                    query: parts.uri.query().map(str::to_string),
-                    headers: forwardable_headers(&parts),
+                    query,
+                    headers,
                     body,
-                    auth_id: auth_id(rpcenv.as_ref()).ok().map(|id| id.to_string()),
+                    auth_id: caller,
                     extension_id: ext.id.clone(),
                 },
             )

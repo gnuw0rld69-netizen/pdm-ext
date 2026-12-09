@@ -16,16 +16,15 @@ use pdm_ext_abi::{
 };
 use proxmox_client::HttpApiClient;
 use proxmox_http::Body;
-use proxmox_router::{RpcEnvironment, http_bail, http_err};
+use proxmox_router::{http_bail, http_err};
 use serde_json::{Map, Value, json};
 
 use crate::acl::Access;
 use crate::api::pve::get_remote;
-use crate::context::pdm_application;
 
 /// Handle `/ext/{id}/api/bridge/...` when the extension opted into the create bridge.
 pub async fn handle(
-    rpcenv: &dyn RpcEnvironment,
+    access: &Access,
     bridge: &[String],
     method: &str,
     relative: &str,
@@ -39,7 +38,6 @@ pub async fn handle(
         .strip_prefix("bridge/")
         .filter(|action| !action.is_empty() && !action.contains('/'))
         .ok_or_else(|| http_err!(NOT_FOUND, "unknown create-bridge action"))?;
-    let access = Access::new(rpcenv, &pdm_application())?;
     let result = match (method, action) {
         ("GET", "nodes") => list_nodes(&access, &query_one(query, "remote")?).await?,
         ("GET", "nextid") => nextid(&access, &query_one(query, "remote")?).await?,

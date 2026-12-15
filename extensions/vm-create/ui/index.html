@@ -306,8 +306,10 @@
       return remote.id || remote.remote || "";
     }
     function loadRemotes() {
+      // The bridge list is filled by the rebuilt API. Until then the same data
+      // is GET /api2/json/remotes/remote, not /remotes: that path is only a directory index.
       return api("/remotes").catch(function () {
-        return fetch("/api2/json/remotes", { credentials: "same-origin", headers: headers() }).then(function (response) {
+        return fetch("/api2/json/remotes/remote", { credentials: "same-origin", headers: headers() }).then(function (response) {
           return response.text().then(function (text) {
             if (!response.ok) throw new Error(text || response.statusText);
             return asList(parseBody(text)).filter(function (remote) {
@@ -322,7 +324,7 @@
         }).filter(function (remote) { return remote.value; });
         fill(document.getElementById("remote"), remotes, "No PVE remote");
         fill(document.getElementById("clone-remote"), remotes, "No PVE remote");
-        if (!remotes.length) status("No PVE remote is visible with Resource.Audit.", true);
+        if (!remotes.length) status("PDM returned no PVE remote for this login.", true);
       });
     }
     function loadNodes(remote, select) {

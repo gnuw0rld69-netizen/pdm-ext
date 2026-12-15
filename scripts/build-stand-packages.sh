@@ -161,6 +161,10 @@ build_api() {
     log "build API with $( "${TC_BIN}/rustc" --version )"
     # dpkg-buildpackage replaces CARGO_HOME. A rustup proxy in ~/.cargo/bin then
     # cannot see its toolchain, so PATH must contain the toolchain bin itself.
+    # The deb is the make target. A previous package would otherwise be
+    # treated as up to date even after the bridge sources changed.
+    rm -f "$API_DEB"
+    rm -rf "${SRC}/proxmox-datacenter-manager-${VERSION%%-*}"
     (
         export PATH="${TC_BIN}:${PATH}"
         export RUSTC="${TC_BIN}/rustc"

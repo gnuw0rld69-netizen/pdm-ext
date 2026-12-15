@@ -35,6 +35,8 @@ const STATUS_SCHEMA: ObjectSchema = ObjectSchema::new(
 );
 
 /// `id` plus up to six forwarded segments. The const router has no wildcard, so the depth is fixed.
+/// Query arguments such as `remote` and `node` are read by the bridge from the URI. They are not
+/// path properties, so the schema must allow them or every lookup is rejected before the handler.
 const PATH_SCHEMA: ObjectSchema = ObjectSchema::new(
     "Path forwarded to an extension.",
     &[
@@ -46,7 +48,8 @@ const PATH_SCHEMA: ObjectSchema = ObjectSchema::new(
         ("f", true, &SEG_SCHEMA),
         ("id", false, &ID_SCHEMA),
     ],
-);
+)
+.additional_properties(true);
 
 const API_METHOD_LIST_EXTENSIONS: ApiMethod = ApiMethod::new(
     &ApiHandler::Async(&list_extensions),

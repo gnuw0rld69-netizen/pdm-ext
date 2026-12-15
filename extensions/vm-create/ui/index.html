@@ -317,6 +317,14 @@
       });
       if (!input.value && preferred) input.value = preferred;
     }
+    function isoVolid(raw, storage) {
+      var value = (raw || "").trim();
+      if (!value) return "";
+      if (value.indexOf(":") !== -1) return value;
+      if (!storage) return value;
+      if (!/\.(iso|img|dmg)$/i.test(value)) value += ".iso";
+      return storage + ":iso/" + value;
+    }
     function namesOf(items, read) {
       return items.map(read).filter(function (name) { return name; });
     }
@@ -535,7 +543,7 @@
       var diskStorage = document.getElementById("disk-storage").value;
       var diskSize = document.getElementById("disk-size").value;
       if (diskStorage && diskSize) params.scsi0 = diskStorage + ":" + diskSize;
-      var iso = document.getElementById("iso").value;
+      var iso = isoVolid(document.getElementById("iso").value, document.getElementById("iso-storage").value);
       if (iso) params.ide2 = iso + ",media=cdrom";
       var bridge = document.getElementById("bridge").value;
       if (bridge) params.net0 = "virtio,bridge=" + bridge;

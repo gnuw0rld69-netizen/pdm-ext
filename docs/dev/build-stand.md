@@ -144,9 +144,11 @@ systemctl restart proxmox-datacenter-api proxmox-datacenter-privileged-api
 Проверка после рестарта:
 
 ```bash
-curl -kfsS https://127.0.0.1:8443/api2/json/version
+systemctl is-active proxmox-datacenter-api proxmox-datacenter-privileged-api
 journalctl -u proxmox-datacenter-api -n 40 --no-pager
 ```
+
+`/api2/json/version` без билета отвечает `401`. Это не признак упавшего демона: в журнале должно быть `service ready and listening`.
 
 Браузер нужно обновить с очисткой кэша: интерфейс — отдельный пакет, старый WASM останется в кэше.
 
@@ -159,7 +161,7 @@ cd /root/pdm-ext
 unset RUSTC CARGO_HOME
 export PATH="/usr/bin:$PATH"
 cargo build --manifest-path extensions/pdm-ext-cli/Cargo.toml --release
-install -m755 extensions/pdm-ext-cli/target/release/pdm-ext /usr/local/sbin/pdm-ext
+install -m755 extensions/target/release/pdm-ext /usr/local/sbin/pdm-ext
 ```
 
 Страница и манифест:
@@ -173,7 +175,7 @@ pdm-ext list
 pdm-ext check
 ```
 
-`enable` пишет только `/etc/proxmox-datacenter-manager/extensions.d/vm-create.toml`. `remotes.cfg` и ACL не меняются. Демон подхватывает drop-in на следующем запросе `/ext`, рестарт для этого шага не обязателен.
+`enable` пишет только `/etc/proxmox-datacenter-manager/extensions.d/vm-create.toml`. `remotes.cfg` и ACL не меняются. Демон подхватывает drop-in на следующем запросе `/ext`, рестарт для этого шага не обязателен. На стенде `pdm-ext check` после этого шага напечатал `1 extension(s) ok`.
 
 В интерфейсе пункт Extensions виден при `System.Audit` или `Resource.Audit`. Создание машины дополнительно требует `Resource.Create` на этом удалённом узле. Старт после создания требует `Resource.PowerManagement` на новой машине.
 

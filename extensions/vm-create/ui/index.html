@@ -138,11 +138,23 @@
         <label>Memory (MiB) <input id="memory" type="number" min="16" value="2048" required></label>
         <label>Cores <input id="cores" type="number" min="1" value="2" required></label>
         <label>Sockets <input id="sockets" type="number" min="1" value="1" required></label>
-        <label>Disk storage <select id="disk-storage"><option value="">Select a node</option></select></label>
+        <label>Disk storage
+          <input id="disk-storage" list="disk-storage-list" placeholder="type or choose">
+          <datalist id="disk-storage-list"></datalist>
+        </label>
         <label>Disk size (GiB) <input id="disk-size" type="number" min="1" value="32"></label>
-        <label>ISO storage <select id="iso-storage"><option value="">Select a node</option></select></label>
-        <label>ISO <select id="iso"><option value="">none</option></select></label>
-        <label>Bridge <select id="bridge"><option value="">Select a node</option></select></label>
+        <label>ISO storage
+          <input id="iso-storage" list="iso-storage-list" placeholder="type or choose">
+          <datalist id="iso-storage-list"></datalist>
+        </label>
+        <label>ISO
+          <input id="iso" list="iso-list" placeholder="none, or type a volid">
+          <datalist id="iso-list"></datalist>
+        </label>
+        <label>Bridge
+          <input id="bridge" list="bridge-list" placeholder="type or choose">
+          <datalist id="bridge-list"></datalist>
+        </label>
         <label>BIOS
           <select id="bios">
             <option value="seabios">SeaBIOS</option>
@@ -289,10 +301,24 @@
       }
     }
     function prefer(select, value) {
-      if (!value) return;
-      if (Array.prototype.some.call(select.options, function (option) { return option.value === value; })) {
-        select.value = value;
-      }
+      if (!value || select.value) return;
+      select.value = value;
+    }
+    function fillCombo(input, names, preferred) {
+      var list = document.getElementById(input.getAttribute("list"));
+      var seen = {};
+      list.innerHTML = "";
+      names.forEach(function (name) {
+        if (!name || seen[name]) return;
+        seen[name] = true;
+        var option = document.createElement("option");
+        option.value = name;
+        list.appendChild(option);
+      });
+      if (!input.value && preferred) input.value = preferred;
+    }
+    function namesOf(items, read) {
+      return items.map(read).filter(function (name) { return name; });
     }
     function contentOf(storage) {
       var content = storage.content;
@@ -387,33 +413,40 @@
       suggestVmid();
       var remoteId = encodeURIComponent(remote);
       var nodeId = encodeURIComponent(node);
-      var storageReq = pdmGet("/pve/remotes/" + remoteId + "/nodes/" + nodeId + "/storage?enabled=1").catch(function () {
+      var base = "/pve/remotes/" + remoteId;
+      var resourcesReq = pdmGet(base + "/resources").catch(function () { return []; });
+      var storageReq = pdmGet(base + "/nodes/" + nodeId + "/storage?enabled=1").catch(function () {
         return api("/storages?remote=" + remoteId + "&node=" + nodeId);
-      });
-      var networkReq = pdmGet("/pve/remotes/" + remoteId + "/nodes/" + nodeId + "/network?interface-type=any-bridge").catch(function () {
+      }).catch(function () { return []; });
+      var networkReq = pdmGet(base + "/nodes/" + nodeId + "/network").catch(function () {
         return api("/networks?remote=" + remoteId + "&node=" + nodeId);
-      });
-      return Promise.all([storageReq, networkReq]).then(function (results) {
-        var storages = asList(results[0]);
-        var disks = storages.filter(function (storage) {
+      }).catch(function () { return []; });
+      return Promise.all([resourcesReq, storageReq, networkReq]).then(function (results) {
+        var listed = asList(results[0]).filter(function (item) {
+          return String(item.type || "").toLowerCase() === "storage" && (!item.node || item.node === node);
+        });
+        var detailed = asList(results[1]);
+        var disks = detailed.filter(function (storage) {
           return hasContent(storage, "images") || hasContent(storage, "rootdir");
         });
-        var isos = storages.filter(function (storage) { return hasContent(storage, "iso"); });
-        if (!disks.length) disks = storages;
-        fill(document.getElementById("disk-storage"), disks.map(function (storage) {
-          return { value: storage.storage, label: storage.storage };
-        }), "No disk storage");
-        fill(document.getElementById("iso-storage"), isos.map(function (storage) {
-          return { value: storage.storage, label: storage.storage };
-        }), "No ISO storage");
-        prefer(document.getElementById("disk-storage"), settings.disk_storage);
-        prefer(document.getElementById("iso-storage"), settings.iso_storage);
-        var bridges = asList(results[1]).map(function (network) {
-          var name = network.iface || network.interface || "";
-          return { value: name, label: name };
-        }).filter(function (network) { return network.value; });
-        fill(document.getElementById("bridge"), bridges, "No bridge");
-        prefer(document.getElementById("bridge"), settings.bridge);
+        var isoStores = detailed.filter(function (storage) { return hasContent(storage, "iso"); });
+        if (!disks.length) disks = detailed.length ? detailed : listed;
+        if (!isoStores.length) isoStores = detailed.length ? detailed : listed;
+        fillCombo(document.getElementById("disk-storage"), namesOf(disks, function (storage) {
+          return storage.storage || storage.id || "";
+        }), settings.disk_storage);
+        fillCombo(document.getElementById("iso-storage"), namesOf(isoStores, function (storage) {
+          return storage.storage || storage.id || "";
+        }), settings.iso_storage);
+        var networks = asList(results[2]);
+        var bridges = networks.filter(function (network) {
+          var type = String(network.type || "").toLowerCase();
+          return !type || type.indexOf("bridge") !== -1;
+        });
+        if (!bridges.length) bridges = networks;
+        fillCombo(document.getElementById("bridge"), namesOf(bridges, function (network) {
+          return network.iface || network.interface || "";
+        }), settings.bridge);
         status("");
         return loadIsos();
       }).catch(function (err) { status(String(err.message || err), true); });
@@ -422,17 +455,13 @@
       var remote = document.getElementById("remote").value;
       var node = document.getElementById("node").value;
       var storage = document.getElementById("iso-storage").value;
-      var select = document.getElementById("iso");
-      select.innerHTML = "<option value=''>none</option>";
-      if (!remote || !node || !storage) return Promise.resolve();
+      var input = document.getElementById("iso");
+      if (!remote || !node || !storage) {
+        fillCombo(input, [], "");
+        return Promise.resolve();
+      }
       return api("/content?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node) + "&storage=" + encodeURIComponent(storage) + "&content=iso").then(function (data) {
-        asList(data).forEach(function (item) {
-          if (!item.volid) return;
-          var option = document.createElement("option");
-          option.value = item.volid;
-          option.textContent = item.volid;
-          select.appendChild(option);
-        });
+        fillCombo(input, namesOf(asList(data), function (item) { return item.volid || ""; }), "");
       }).catch(function (err) { status(String(err.message || err), true); });
     }
     function loadSettings() {
@@ -464,6 +493,7 @@
       loadNodeResources();
     });
     document.getElementById("iso-storage").addEventListener("change", loadIsos);
+    document.getElementById("iso-storage").addEventListener("input", loadIsos);
     document.getElementById("vmid").addEventListener("input", function () { vmidTouched = true; });
     document.getElementById("clone-remote").addEventListener("change", function () {
       loadNodes(this.value, document.getElementById("clone-node")).catch(function (err) {

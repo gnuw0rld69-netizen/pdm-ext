@@ -5,12 +5,15 @@
 //! existing guest does not allow creating a guest on the remote.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use anyhow::Error;
 use http::{Response, StatusCode};
 use pdm_api_types::{
-    PRIV_RESOURCE_AUDIT, PRIV_RESOURCE_CREATE, PRIV_RESOURCE_POWER_MANAGEMENT,
+    PRIV_RESOURCE_AUDIT, PRIV_RESOURCE_CREATE, PRIV_RESOURCE_MODIFY, PRIV_RESOURCE_POWER_MANAGEMENT,
+    PRIV_SYS_MODIFY,
 };
+use pdm_api_types::remotes::RemoteType;
 use pdm_ext_abi::{
     PVE_QEMU_CREATE, qemu_clone_param_allowed, qemu_create_param_allowed, qemu_param_value_allowed,
 };
@@ -39,8 +42,19 @@ pub async fn handle(
         .filter(|action| !action.is_empty() && !action.contains('/'))
         .ok_or_else(|| http_err!(NOT_FOUND, "unknown create-bridge action"))?;
     let result = match (method, action) {
-        ("GET", "nodes") => list_nodes(&access, &query_one(query, "remote")?).await?,
-        ("GET", "nextid") => nextid(&access, &query_one(query, "remote")?).await?,
+        ("GET", "remotes") => list_pve_remotes(access)?,
+        ("GET", "settings") => serde_json::to_value(read_settings())?,
+        ("POST", "settings") => write_settings(access, body)?,
+        ("GET", "nodes") => list_nodes(access, &query_one(query, "remote")?).await?,
+        ("GET", "nextid") => {
+            let query = query_map(query);
+            nextid(
+                access,
+                required(&query, "remote")?,
+                query.get("node").map(String::as_str),
+            )
+            .await?
+        }
         ("GET", "storages") => {
             let query = query_map(query);
             storages(
@@ -87,9 +101,35 @@ async fn list_nodes(access: &Access, remote: &str) -> Result<Value, Error> {
     pve_get(&remote, "/api2/extjs/nodes").await
 }
 
-async fn nextid(access: &Access, remote: &str) -> Result<Value, Error> {
+async fn nextid(access: &Access, remote: &str, node: Option<&str>) -> Result<Value, Error> {
+    let settings = read_settings();
+    let mut floor = next_floor(settings.vmid_start, None);
     let remote = pve_remote(access, remote, PRIV_RESOURCE_AUDIT)?;
-    pve_get(&remote, "/api2/extjs/cluster/nextid").await
+    if let Some(node) = node {
+        let node = pve_name(node, "node")?;
+        let guests = pve_get(&remote, &format!("/api2/extjs/nodes/{node}/qemu")).await?;
+        floor = next_floor(settings.vmid_start, max_vmid(&guests));
+    }
+    // nextid?vmid=N is the next free cluster id at or above N, so a node-local
+    // suggestion cannot collide with a guest on another node.
+    pve_get(&remote, &format!("/api2/extjs/cluster/nextid?vmid={floor}")).await
+}
+
+fn list_pve_remotes(access: &Access) -> Result<Value, Error> {
+    let mut remotes = Vec::new();
+    for (id, remote) in access.remotes()? {
+        if remote.ty != RemoteType::Pve || remote.is_disabled() {
+            continue;
+        }
+        let on_remote = access.check(&["resource", id], PRIV_RESOURCE_AUDIT).is_ok();
+        let below = access.any_below(&["resource", id], PRIV_RESOURCE_AUDIT)?;
+        if !on_remote && !below {
+            continue;
+        }
+        remotes.push(json!({ "id": id }));
+    }
+    remotes.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+    Ok(Value::Array(remotes))
 }
 
 async fn storages(access: &Access, remote: &str, node: &str) -> Result<Value, Error> {
@@ -367,4 +407,114 @@ fn required<'a>(query: &'a HashMap<String, String>, key: &str) -> Result<&'a str
         .map(String::as_str)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| http_err!(BAD_REQUEST, "missing {key}"))
+}
+
+const SETTINGS_PATH: &str = pdm_buildcfg::statedir!("/vm-create.json");
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+struct CreateSettings {
+    #[serde(default = "default_vmid_start")]
+    vmid_start: u64,
+    #[serde(default)]
+    disk_storage: String,
+    #[serde(default)]
+    iso_storage: String,
+    #[serde(default)]
+    bridge: String,
+}
+
+fn default_vmid_start() -> u64 {
+    100
+}
+
+impl Default for CreateSettings {
+    fn default() -> Self {
+        Self {
+            vmid_start: default_vmid_start(),
+            disk_storage: String::new(),
+            iso_storage: String::new(),
+            bridge: String::new(),
+        }
+    }
+}
+
+impl CreateSettings {
+    fn validate(&self) -> Result<(), Error> {
+        if !(100..=999_999_999).contains(&self.vmid_start) {
+            http_bail!(BAD_REQUEST, "vmid start must be between 100 and 999999999");
+        }
+        for (value, what) in [
+            (self.disk_storage.as_str(), "disk storage"),
+            (self.iso_storage.as_str(), "iso storage"),
+            (self.bridge.as_str(), "bridge"),
+        ] {
+            if !value.is_empty() {
+                pve_name(value, what)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn read_settings() -> CreateSettings {
+    std::fs::read(SETTINGS_PATH)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn write_settings(access: &Access, body: &[u8]) -> Result<Value, Error> {
+    if access.check(&["system"], PRIV_SYS_MODIFY).is_err()
+        && !access.any_below(&["resource"], PRIV_RESOURCE_MODIFY)?
+    {
+        http_bail!(FORBIDDEN, "permission check failed");
+    }
+    let settings: CreateSettings = serde_json::from_slice(body)
+        .map_err(|err| http_err!(BAD_REQUEST, "invalid settings: {err}"))?;
+    settings.validate()?;
+    let path = Path::new(SETTINGS_PATH);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| http_err!(BAD_GATEWAY, "cannot create settings directory: {err}"))?;
+    }
+    let text = serde_json::to_vec_pretty(&settings)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &text)
+        .map_err(|err| http_err!(BAD_GATEWAY, "cannot write settings: {err}"))?;
+    std::fs::rename(&tmp, path)
+        .map_err(|err| http_err!(BAD_GATEWAY, "cannot store settings: {err}"))?;
+    Ok(serde_json::to_value(settings)?)
+}
+
+/// Next id to ask PVE for: not below the configured floor, and after the highest guest on the node.
+fn next_floor(start: u64, node_max: Option<u64>) -> u64 {
+    let start = start.clamp(100, 999_999_999);
+    match node_max {
+        Some(max) => start.max(max.saturating_add(1)).min(999_999_999),
+        None => start,
+    }
+}
+
+fn max_vmid(value: &Value) -> Option<u64> {
+    value.as_array()?.iter().filter_map(vmid_of).max()
+}
+
+fn vmid_of(item: &Value) -> Option<u64> {
+    let vmid = item.get("vmid")?;
+    vmid.as_u64()
+        .or_else(|| vmid.as_str().and_then(|text| text.parse().ok()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floor_follows_the_node_and_the_configured_start() {
+        assert_eq!(next_floor(100, None), 100);
+        assert_eq!(next_floor(200, None), 200);
+        assert_eq!(next_floor(100, Some(150)), 151);
+        assert_eq!(next_floor(300, Some(150)), 300);
+        assert_eq!(next_floor(1, None), 100);
+    }
 }

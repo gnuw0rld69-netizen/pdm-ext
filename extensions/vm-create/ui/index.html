@@ -4,151 +4,383 @@
   <meta charset="utf-8">
   <title>Create VM</title>
   <style>
-    body { font: 14px/1.4 sans-serif; margin: 1rem 1.25rem; color: #222; }
-    h1 { font-size: 1.25rem; margin: 0 0 0.25rem; }
-    p.note { color: #555; margin-top: 0; }
-    label { display: block; margin: 0.6rem 0 0.15rem; }
-    input, select, textarea { width: 100%; max-width: 36rem; box-sizing: border-box; }
-    textarea { min-height: 6rem; font-family: ui-monospace, monospace; }
-    button { margin-top: 0.8rem; margin-right: 0.4rem; }
-    pre { background: #f4f4f4; padding: 0.6rem; overflow: auto; max-width: 48rem; }
-    .tabs button { margin-top: 0; }
-    .tabs button[aria-pressed="true"] { font-weight: 700; }
+    :root {
+      color-scheme: light dark;
+      --pwt-color: #1f2328;
+      --pwt-color-background: #fff;
+      --pwt-color-surface: #f4f6f8;
+      --pwt-color-border: #d0d7de;
+      --pwt-accent-color: #0d6efd;
+      --pwt-accent-color-text: #fff;
+      --pwt-color-error: #b42318;
+      --pwt-spacer-1: 4px;
+      --pwt-spacer-2: 8px;
+      --pwt-spacer-3: 12px;
+      --pwt-spacer-4: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 14px/1.4 "Source Sans 3", "Source Sans Pro", "Helvetica Neue", Arial, sans-serif;
+      color: var(--pwt-color);
+      background: var(--pwt-color-background);
+    }
+    header {
+      display: flex;
+      align-items: baseline;
+      gap: var(--pwt-spacer-3);
+      padding: var(--pwt-spacer-3) var(--pwt-spacer-4);
+      border-bottom: 1px solid var(--pwt-color-border);
+    }
+    h1 { margin: 0; font-size: 16px; font-weight: 600; }
+    .hint { color: color-mix(in srgb, var(--pwt-color) 65%, transparent); font-size: 12px; }
+    nav {
+      display: flex;
+      gap: var(--pwt-spacer-1);
+      padding: 0 var(--pwt-spacer-4);
+      border-bottom: 1px solid var(--pwt-color-border);
+    }
+    nav button {
+      appearance: none;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--pwt-color);
+      padding: 10px 12px;
+      margin-bottom: -1px;
+      cursor: pointer;
+      font: inherit;
+    }
+    nav button[aria-pressed="true"] {
+      border-bottom-color: var(--pwt-accent-color);
+      font-weight: 600;
+    }
+    main { padding: var(--pwt-spacer-4); max-width: 52rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--pwt-spacer-3) var(--pwt-spacer-4);
+    }
+    .span-2 { grid-column: 1 / -1; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+    input, select, textarea {
+      width: 100%;
+      min-height: 32px;
+      padding: 4px 8px;
+      border: 1px solid var(--pwt-color-border);
+      border-radius: 3px;
+      background: var(--pwt-color-background);
+      color: var(--pwt-color);
+      font: inherit;
+      font-size: 14px;
+    }
+    textarea { min-height: 5.5rem; font-family: ui-monospace, monospace; font-size: 12px; }
+    .actions { display: flex; gap: var(--pwt-spacer-2); margin-top: var(--pwt-spacer-4); }
+    button.primary, button.secondary {
+      min-height: 32px;
+      padding: 4px 14px;
+      border-radius: 3px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button.primary {
+      border: 1px solid var(--pwt-accent-color);
+      background: var(--pwt-accent-color);
+      color: var(--pwt-accent-color-text);
+    }
+    button.secondary {
+      border: 1px solid var(--pwt-color-border);
+      background: var(--pwt-color-surface);
+      color: var(--pwt-color);
+    }
+    .status { min-height: 1.2em; margin: var(--pwt-spacer-3) 0 0; font-size: 13px; }
+    .status.error { color: var(--pwt-color-error); }
+    pre {
+      margin: var(--pwt-spacer-3) 0 0;
+      padding: var(--pwt-spacer-3);
+      background: var(--pwt-color-surface);
+      border: 1px solid var(--pwt-color-border);
+      overflow: auto;
+      font-size: 12px;
+    }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .span-2 { grid-column: auto; } }
   </style>
 </head>
 <body>
-  <h1>Create VM</h1>
-  <p class="note">Creates a QEMU virtual machine on a connected Proxmox VE remote. The request uses PDM's token only after Resource.Create is checked on that remote. Passthrough and restore are not forwarded.</p>
-  <div class="tabs">
+  <header>
+    <h1>Create VM</h1>
+    <span class="hint">QEMU on a PDM remote. The extension never sees the remote token.</span>
+  </header>
+  <nav>
     <button type="button" id="tab-create" aria-pressed="true">Create</button>
+    <button type="button" id="tab-settings" aria-pressed="false">Settings</button>
     <button type="button" id="tab-clone" aria-pressed="false">Clone</button>
-  </div>
+  </nav>
+  <main>
+    <form id="create">
+      <div class="grid">
+        <label>Remote
+          <select id="remote" required><option value="">Loading remotes…</option></select>
+        </label>
+        <label>Node
+          <select id="node" required><option value="">Select a remote</option></select>
+        </label>
+        <label>VMID <input id="vmid" type="number" min="100" max="999999999" required></label>
+        <label>Name <input id="name" required></label>
+        <label>OS type
+          <select id="ostype">
+            <option value="l26">Linux 2.6/3.x/4.x/5.x/6.x</option>
+            <option value="win11">Microsoft Windows 11 / 2022 / 2025</option>
+            <option value="win10">Microsoft Windows 10 / 2016 / 2019</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+        <label>Memory (MiB) <input id="memory" type="number" min="16" value="2048" required></label>
+        <label>Cores <input id="cores" type="number" min="1" value="2" required></label>
+        <label>Sockets <input id="sockets" type="number" min="1" value="1" required></label>
+        <label>Disk storage <select id="disk-storage"><option value="">Select a node</option></select></label>
+        <label>Disk size (GiB) <input id="disk-size" type="number" min="1" value="32"></label>
+        <label>ISO storage <select id="iso-storage"><option value="">Select a node</option></select></label>
+        <label>ISO <select id="iso"><option value="">none</option></select></label>
+        <label>Bridge <select id="bridge"><option value="">Select a node</option></select></label>
+        <label>BIOS
+          <select id="bios">
+            <option value="seabios">SeaBIOS</option>
+            <option value="ovmf">OVMF (UEFI)</option>
+          </select>
+        </label>
+        <label>Machine
+          <select id="machine">
+            <option value="q35">q35</option>
+            <option value="pc">pc (i440fx)</option>
+          </select>
+        </label>
+        <label>SCSI controller
+          <select id="scsihw">
+            <option value="virtio-scsi-single">VirtIO SCSI single</option>
+            <option value="virtio-scsi-pci">VirtIO SCSI</option>
+            <option value="lsi">LSI</option>
+          </select>
+        </label>
+        <label class="span-2">Extra allowlisted parameters (JSON object)
+          <textarea id="extra" placeholder='{"agent": "1", "tags": "web"}'></textarea>
+        </label>
+      </div>
+      <div class="actions">
+        <button class="primary" type="submit">Create</button>
+        <button class="secondary" type="button" id="start-created" hidden>Start</button>
+      </div>
+    </form>
 
-  <form id="create">
-    <label>Remote <select id="remote" required></select></label>
-    <label>Node <select id="node" required></select></label>
-    <label>VMID <input id="vmid" type="number" min="100" max="999999999" required></label>
-    <label>Name <input id="name" required></label>
-    <label>OS type
-      <select id="ostype">
-        <option value="l26">Linux 2.6/3.x/4.x/5.x/6.x</option>
-        <option value="win11">Microsoft Windows 11 / 2022 / 2025</option>
-        <option value="win10">Microsoft Windows 10 / 2016 / 2019</option>
-        <option value="other">Other</option>
-      </select>
-    </label>
-    <label>Memory (MiB) <input id="memory" type="number" min="16" value="2048" required></label>
-    <label>Cores <input id="cores" type="number" min="1" value="2" required></label>
-    <label>Sockets <input id="sockets" type="number" min="1" value="1" required></label>
-    <label>Disk storage <select id="disk-storage"></select></label>
-    <label>Disk size (GiB) <input id="disk-size" type="number" min="1" value="32"></label>
-    <label>ISO storage <select id="iso-storage"></select></label>
-    <label>ISO <select id="iso"><option value="">none</option></select></label>
-    <label>Bridge <select id="bridge"></select></label>
-    <label>BIOS
-      <select id="bios">
-        <option value="seabios">SeaBIOS</option>
-        <option value="ovmf">OVMF (UEFI)</option>
-      </select>
-    </label>
-    <label>Machine
-      <select id="machine">
-        <option value="q35">q35</option>
-        <option value="pc">pc (i440fx)</option>
-      </select>
-    </label>
-    <label>SCSI controller
-      <select id="scsihw">
-        <option value="virtio-scsi-single">VirtIO SCSI single</option>
-        <option value="virtio-scsi-pci">VirtIO SCSI</option>
-        <option value="lsi">LSI</option>
-      </select>
-    </label>
-    <label>Extra allowlisted parameters (JSON object)
-      <textarea id="extra" placeholder='{"agent": "1", "tags": "web"}'></textarea>
-    </label>
-    <button type="submit">Create</button>
-  </form>
+    <form id="settings" hidden>
+      <p class="hint">Defaults for every user of this PDM. A storage or bridge is selected only when that name exists on the chosen node.</p>
+      <div class="grid">
+        <label>VMID start
+          <input id="set-vmid" type="number" min="100" max="999999999" value="100" required>
+        </label>
+        <label>Disk storage
+          <input id="set-disk" placeholder="local-lvm">
+        </label>
+        <label>ISO storage
+          <input id="set-iso" placeholder="local">
+        </label>
+        <label>Bridge
+          <input id="set-bridge" placeholder="vmbr0">
+        </label>
+      </div>
+      <div class="actions"><button class="primary" type="submit">Save</button></div>
+    </form>
 
-  <form id="clone" hidden>
-    <label>Remote <select id="clone-remote" required></select></label>
-    <label>Node <select id="clone-node" required></select></label>
-    <label>Source VMID <input id="clone-source" type="number" min="100" required></label>
-    <label>New VMID <input id="clone-newid" type="number" min="100" required></label>
-    <label>Name <input id="clone-name"></label>
-    <label>Full clone <input id="clone-full" type="checkbox" checked></label>
-    <label>Target storage <input id="clone-storage" placeholder="optional"></label>
-    <button type="submit">Clone</button>
-  </form>
-
-  <form id="start">
-    <label>Start after create is a separate call and needs Resource.PowerManagement on the new guest.</label>
-    <label>Remote <input id="start-remote" required></label>
-    <label>Node <input id="start-node" required></label>
-    <label>VMID <input id="start-vmid" type="number" min="100" required></label>
-    <button type="submit">Start</button>
-  </form>
-
-  <pre id="out"></pre>
+    <form id="clone" hidden>
+      <div class="grid">
+        <label>Remote <select id="clone-remote" required></select></label>
+        <label>Node <select id="clone-node" required></select></label>
+        <label>Source VMID <input id="clone-source" type="number" min="100" required></label>
+        <label>New VMID <input id="clone-newid" type="number" min="100" required></label>
+        <label>Name <input id="clone-name"></label>
+        <label>Target storage <input id="clone-storage" placeholder="optional"></label>
+        <label>Full clone <input id="clone-full" type="checkbox" checked></label>
+      </div>
+      <div class="actions"><button class="primary" type="submit">Clone</button></div>
+    </form>
+    <div id="status" class="status"></div>
+    <pre id="out" hidden></pre>
+  </main>
   <script>
     var API = "/api2/json/ext/vm-create/api/bridge";
-    function show(value) { document.getElementById("out").textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2); }
+    var settings = { vmid_start: 100, disk_storage: "", iso_storage: "", bridge: "" };
+    var created = null;
+    var vmidTouched = false;
+
+    function adoptTheme() {
+      try {
+        var style = window.parent.getComputedStyle(window.parent.document.documentElement);
+        var root = document.documentElement;
+        for (var i = 0; i < style.length; i++) {
+          var name = style[i];
+          if (name.indexOf("--pwt-") === 0) root.style.setProperty(name, style.getPropertyValue(name));
+        }
+      } catch (err) {}
+    }
+    function csrf() {
+      try { return (window.parent.Proxmox && window.parent.Proxmox.CSRFPreventionToken) || ""; }
+      catch (err) { return ""; }
+    }
+    function status(text, isError) {
+      var node = document.getElementById("status");
+      node.textContent = text || "";
+      node.className = "status" + (isError ? " error" : "");
+    }
+    function show(value) {
+      var out = document.getElementById("out");
+      out.hidden = false;
+      out.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    }
+    function headers(extra) {
+      var result = { Accept: "application/json" };
+      var token = csrf();
+      if (token) result.CSRFPreventionToken = token;
+      return Object.assign(result, extra || {});
+    }
+    function parseBody(text) {
+      try { return JSON.parse(text); } catch (err) { return text; }
+    }
+    function unwrap(data) {
+      if (data && typeof data === "object" && Object.prototype.hasOwnProperty.call(data, "data")) return data.data;
+      return data;
+    }
+    function asList(data) {
+      data = unwrap(data);
+      return Array.isArray(data) ? data : [];
+    }
     function api(path, options) {
       options = options || {};
       options.credentials = "same-origin";
-      options.headers = Object.assign({ "Accept": "application/json" }, options.headers || {});
+      options.headers = headers(options.headers);
       return fetch(API + path, options).then(function (response) {
         return response.text().then(function (text) {
-          if (!response.ok) throw new Error(text || response.statusText);
-          try { return JSON.parse(text); } catch (e) { return text; }
+          var body = parseBody(text);
+          if (!response.ok) {
+            var message = typeof body === "string" ? body : (body.message || body.errors || response.statusText);
+            throw new Error(message || response.statusText);
+          }
+          return unwrap(body);
         });
       });
     }
-    function fill(select, items, value, label) {
+    function fill(select, items, placeholder) {
       var current = select.value;
       select.innerHTML = "";
+      if (!items.length) {
+        var empty = document.createElement("option");
+        empty.value = "";
+        empty.textContent = placeholder || "None";
+        select.appendChild(empty);
+        return;
+      }
       items.forEach(function (item) {
         var option = document.createElement("option");
-        option.value = value(item);
-        option.textContent = label(item);
+        option.value = item.value;
+        option.textContent = item.label;
         select.appendChild(option);
       });
-      if (current) select.value = current;
+      if (current && Array.prototype.some.call(select.options, function (option) { return option.value === current; })) {
+        select.value = current;
+      }
     }
-    function list(data) { return Array.isArray(data) ? data : (data && data.data) || []; }
+    function prefer(select, value) {
+      if (!value) return;
+      if (Array.prototype.some.call(select.options, function (option) { return option.value === value; })) {
+        select.value = value;
+      }
+    }
+    function contentOf(storage) {
+      var content = storage.content;
+      if (Array.isArray(content)) return content.join(",");
+      return String(content || "");
+    }
+    function hasContent(storage, kind) {
+      return contentOf(storage).split(/[,\s]+/).indexOf(kind) !== -1;
+    }
+    function remoteId(remote) {
+      return remote.id || remote.remote || "";
+    }
     function loadRemotes() {
-      return fetch("/api2/json/remotes", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (data) {
-        var remotes = list(data).filter(function (remote) { return remote.type === "pve" || remote.ty === "pve"; });
-        ["remote", "clone-remote"].forEach(function (id) {
-          fill(document.getElementById(id), remotes, function (r) { return r.id || r.remote; }, function (r) { return r.id || r.remote; });
+      return api("/remotes").catch(function () {
+        return fetch("/api2/json/remotes", { credentials: "same-origin", headers: headers() }).then(function (response) {
+          return response.text().then(function (text) {
+            if (!response.ok) throw new Error(text || response.statusText);
+            return asList(parseBody(text)).filter(function (remote) {
+              var type = String(remote.type || remote.ty || "").toLowerCase();
+              return type === "pve";
+            });
+          });
         });
-        return document.getElementById("remote").value;
+      }).then(function (data) {
+        var remotes = asList(data).map(function (remote) {
+          return { value: remoteId(remote), label: remoteId(remote) };
+        }).filter(function (remote) { return remote.value; });
+        fill(document.getElementById("remote"), remotes, "No PVE remote");
+        fill(document.getElementById("clone-remote"), remotes, "No PVE remote");
+        if (!remotes.length) status("No PVE remote is visible with Resource.Audit.", true);
       });
     }
     function loadNodes(remote, select) {
-      if (!remote) return Promise.resolve();
+      if (!remote) {
+        fill(select, [], "Select a remote");
+        return Promise.resolve();
+      }
       return api("/nodes?remote=" + encodeURIComponent(remote)).then(function (data) {
-        fill(select, list(data), function (n) { return n.node; }, function (n) { return n.node; });
+        var nodes = asList(data).map(function (node) {
+          var name = node.node || node.name || "";
+          return { value: name, label: name };
+        }).filter(function (node) { return node.value; });
+        fill(select, nodes, "No node");
       });
     }
-    function loadCreateDeps() {
+    function suggestVmid() {
       var remote = document.getElementById("remote").value;
       var node = document.getElementById("node").value;
-      if (!remote) return;
-      api("/nextid?remote=" + encodeURIComponent(remote)).then(function (data) {
-        var id = data && (data.data || data);
-        if (typeof id === "number" || typeof id === "string") document.getElementById("vmid").value = id;
-      }).catch(function () {});
-      if (!node) return;
-      api("/storages?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node)).then(function (data) {
-        var storages = list(data);
-        fill(document.getElementById("disk-storage"), storages, function (s) { return s.storage; }, function (s) { return s.storage; });
-        fill(document.getElementById("iso-storage"), storages, function (s) { return s.storage; }, function (s) { return s.storage; });
-        loadIsos();
-      }).catch(show);
-      api("/networks?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node)).then(function (data) {
-        fill(document.getElementById("bridge"), list(data), function (n) { return n.iface; }, function (n) { return n.iface; });
-      }).catch(show);
+      if (!remote || !node || vmidTouched) return;
+      var path = "/nextid?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node);
+      api(path).then(function (data) {
+        var id = unwrap(data);
+        if (id && typeof id === "object") id = id.data || id.vmid;
+        if (id !== undefined && id !== null && id !== "") document.getElementById("vmid").value = id;
+      }).catch(function (err) { status(String(err.message || err), true); });
+    }
+    function loadNodeResources() {
+      var remote = document.getElementById("remote").value;
+      var node = document.getElementById("node").value;
+      if (!remote || !node) return Promise.resolve();
+      status("Loading " + remote + " / " + node + "…");
+      suggestVmid();
+      var storageReq = api("/storages?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node));
+      var networkReq = api("/networks?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node));
+      return Promise.all([storageReq, networkReq]).then(function (results) {
+        var storages = asList(results[0]);
+        var disks = storages.filter(function (storage) {
+          return hasContent(storage, "images") || hasContent(storage, "rootdir");
+        });
+        var isos = storages.filter(function (storage) { return hasContent(storage, "iso"); });
+        if (!disks.length) disks = storages;
+        fill(document.getElementById("disk-storage"), disks.map(function (storage) {
+          return { value: storage.storage, label: storage.storage };
+        }), "No disk storage");
+        fill(document.getElementById("iso-storage"), isos.map(function (storage) {
+          return { value: storage.storage, label: storage.storage };
+        }), "No ISO storage");
+        prefer(document.getElementById("disk-storage"), settings.disk_storage);
+        prefer(document.getElementById("iso-storage"), settings.iso_storage);
+        var bridges = asList(results[1]).map(function (network) {
+          var name = network.iface || network.interface || "";
+          return { value: name, label: name };
+        }).filter(function (network) { return network.value; });
+        fill(document.getElementById("bridge"), bridges, "No bridge");
+        prefer(document.getElementById("bridge"), settings.bridge);
+        status("");
+        return loadIsos();
+      }).catch(function (err) { status(String(err.message || err), true); });
     }
     function loadIsos() {
       var remote = document.getElementById("remote").value;
@@ -156,35 +388,70 @@
       var storage = document.getElementById("iso-storage").value;
       var select = document.getElementById("iso");
       select.innerHTML = "<option value=''>none</option>";
-      if (!remote || !node || !storage) return;
-      api("/content?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node) + "&storage=" + encodeURIComponent(storage) + "&content=iso").then(function (data) {
-        list(data).forEach(function (item) {
+      if (!remote || !node || !storage) return Promise.resolve();
+      return api("/content?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node) + "&storage=" + encodeURIComponent(storage) + "&content=iso").then(function (data) {
+        asList(data).forEach(function (item) {
+          if (!item.volid) return;
           var option = document.createElement("option");
           option.value = item.volid;
           option.textContent = item.volid;
           select.appendChild(option);
         });
-      }).catch(show);
+      }).catch(function (err) { status(String(err.message || err), true); });
     }
+    function loadSettings() {
+      return api("/settings").then(function (data) {
+        settings = Object.assign(settings, data || {});
+        document.getElementById("set-vmid").value = settings.vmid_start || 100;
+        document.getElementById("set-disk").value = settings.disk_storage || "";
+        document.getElementById("set-iso").value = settings.iso_storage || "";
+        document.getElementById("set-bridge").value = settings.bridge || "";
+      }).catch(function () {});
+    }
+    function showTab(name) {
+      ["create", "settings", "clone"].forEach(function (id) {
+        document.getElementById(id).hidden = id !== name;
+        document.getElementById("tab-" + id).setAttribute("aria-pressed", id === name ? "true" : "false");
+      });
+    }
+    document.getElementById("tab-create").addEventListener("click", function () { showTab("create"); });
+    document.getElementById("tab-settings").addEventListener("click", function () { showTab("settings"); });
+    document.getElementById("tab-clone").addEventListener("click", function () { showTab("clone"); });
     document.getElementById("remote").addEventListener("change", function () {
-      loadNodes(this.value, document.getElementById("node")).then(loadCreateDeps).catch(show);
+      vmidTouched = false;
+      loadNodes(this.value, document.getElementById("node")).then(loadNodeResources).catch(function (err) {
+        status(String(err.message || err), true);
+      });
     });
-    document.getElementById("node").addEventListener("change", loadCreateDeps);
+    document.getElementById("node").addEventListener("change", function () {
+      vmidTouched = false;
+      loadNodeResources();
+    });
     document.getElementById("iso-storage").addEventListener("change", loadIsos);
+    document.getElementById("vmid").addEventListener("input", function () { vmidTouched = true; });
     document.getElementById("clone-remote").addEventListener("change", function () {
-      loadNodes(this.value, document.getElementById("clone-node")).catch(show);
+      loadNodes(this.value, document.getElementById("clone-node")).catch(function (err) {
+        status(String(err.message || err), true);
+      });
     });
-    document.getElementById("tab-create").addEventListener("click", function () {
-      document.getElementById("create").hidden = false;
-      document.getElementById("clone").hidden = true;
-      this.setAttribute("aria-pressed", "true");
-      document.getElementById("tab-clone").setAttribute("aria-pressed", "false");
-    });
-    document.getElementById("tab-clone").addEventListener("click", function () {
-      document.getElementById("create").hidden = true;
-      document.getElementById("clone").hidden = false;
-      this.setAttribute("aria-pressed", "true");
-      document.getElementById("tab-create").setAttribute("aria-pressed", "false");
+    document.getElementById("settings").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var body = {
+        vmid_start: Number(document.getElementById("set-vmid").value),
+        disk_storage: document.getElementById("set-disk").value.trim(),
+        iso_storage: document.getElementById("set-iso").value.trim(),
+        bridge: document.getElementById("set-bridge").value.trim()
+      };
+      api("/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }).then(function (saved) {
+        settings = Object.assign(settings, saved || body);
+        status("Settings saved.");
+        vmidTouched = false;
+        loadNodeResources();
+      }).catch(function (err) { status(String(err.message || err), true); });
     });
     document.getElementById("create").addEventListener("submit", function (event) {
       event.preventDefault();
@@ -206,12 +473,15 @@
       if (iso) params.ide2 = iso + ",media=cdrom";
       var bridge = document.getElementById("bridge").value;
       if (bridge) params.net0 = "virtio,bridge=" + bridge;
-      if (params.scsi0 || params.ide2) params.boot = "order=" + (params.scsi0 ? "scsi0" : "") + (params.scsi0 && params.ide2 ? ";" : "") + (params.ide2 ? "ide2" : "");
+      if (params.scsi0 || params.ide2) {
+        params.boot = "order=" + (params.scsi0 ? "scsi0" : "") + (params.scsi0 && params.ide2 ? ";" : "") + (params.ide2 ? "ide2" : "");
+      }
       var extra = document.getElementById("extra").value.trim();
       if (extra) {
         try { Object.assign(params, JSON.parse(extra)); }
-        catch (err) { show(String(err)); return; }
+        catch (err) { status(String(err), true); return; }
       }
+      status("Creating…");
       api("/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -220,23 +490,32 @@
           node: document.getElementById("node").value,
           params: params
         })
-      }).then(show).catch(show);
+      }).then(function (result) {
+        created = result;
+        document.getElementById("start-created").hidden = false;
+        status("Created VM " + (result.vmid || params.vmid) + ".");
+        show(result);
+        vmidTouched = false;
+        suggestVmid();
+      }).catch(function (err) { status(String(err.message || err), true); });
     });
-    document.getElementById("start").addEventListener("submit", function (event) {
-      event.preventDefault();
+    document.getElementById("start-created").addEventListener("click", function () {
+      if (!created) return;
       api("/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          remote: document.getElementById("start-remote").value,
-          node: document.getElementById("start-node").value,
-          vmid: Number(document.getElementById("start-vmid").value)
-        })
-      }).then(show).catch(show);
+        body: JSON.stringify({ remote: created.remote, node: created.node, vmid: created.vmid })
+      }).then(function (result) {
+        status("Start requested.");
+        show(result);
+      }).catch(function (err) { status(String(err.message || err), true); });
     });
     document.getElementById("clone").addEventListener("submit", function (event) {
       event.preventDefault();
-      var params = { newid: Number(document.getElementById("clone-newid").value), full: document.getElementById("clone-full").checked };
+      var params = {
+        newid: Number(document.getElementById("clone-newid").value),
+        full: document.getElementById("clone-full").checked
+      };
       var name = document.getElementById("clone-name").value;
       if (name) params.name = name;
       var storage = document.getElementById("clone-storage").value;
@@ -250,11 +529,14 @@
           vmid: Number(document.getElementById("clone-source").value),
           params: params
         })
-      }).then(show).catch(show);
+      }).then(show).catch(function (err) { status(String(err.message || err), true); });
     });
-    loadRemotes().then(function (remote) {
+
+    adoptTheme();
+    loadSettings().then(loadRemotes).then(function () {
+      var remote = document.getElementById("remote").value;
       return loadNodes(remote, document.getElementById("node"));
-    }).then(loadCreateDeps).catch(show);
+    }).then(loadNodeResources).catch(function (err) { status(String(err.message || err), true); });
   </script>
 </body>
 </html>

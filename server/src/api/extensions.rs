@@ -10,15 +10,20 @@ use anyhow::Error;
 use http::header;
 use http::{Response, StatusCode};
 use hyper::body::Incoming;
-use pdm_api_types::{PRIV_RESOURCE_AUDIT, PRIV_RESOURCE_MODIFY, PRIV_SYS_AUDIT, PRIV_SYS_MODIFY};
+use pdm_api_types::remotes::REMOTE_ID_SCHEMA;
+use pdm_api_types::{
+    NODE_SCHEMA, PRIV_RESOURCE_AUDIT, PRIV_RESOURCE_CREATE, PRIV_RESOURCE_MODIFY,
+    PRIV_RESOURCE_POWER_MANAGEMENT, PRIV_SYS_AUDIT, PRIV_SYS_MODIFY,
+};
 use pdm_ext_abi::{MAX_REQUEST_BODY, forwarded_header, header_value_safe};
 use pdm_ext_manager::{ExtError, LoadedExtension, Paths, ProxyRequest, Supervisor};
 use proxmox_http::Body;
 use proxmox_router::{
     ApiFuture, ApiHandler, ApiMethod, ApiResponseFuture, Permission, Router, RpcEnvironment,
-    http_bail, http_err,
+    SubdirMap, http_bail, http_err, list_subdirs_api_method,
 };
-use proxmox_schema::{ObjectSchema, Schema, StringSchema};
+use proxmox_schema::{ObjectSchema, Schema, StringSchema, api};
+use proxmox_sortable_macro::sortable;
 use serde_json::{Value, json};
 
 use crate::acl::{Access, auth_id};
@@ -337,6 +342,437 @@ fn supervisor() -> &'static Supervisor {
     })
 }
 
+fn use_bridge(rpcenv: &dyn RpcEnvironment, id: &str) -> Result<Access, Error> {
+    let ext = authorize(rpcenv, id)?;
+    if !ext.bridge.iter().any(|name| name == pdm_ext_abi::PVE_QEMU_CREATE) {
+        http_bail!(FORBIDDEN, "this extension has no PVE create bridge");
+    }
+    Access::new(rpcenv, &pdm_application())
+}
+
+/// List PVE remotes this login may use for VM creation.
+///
+/// The extension process never receives the remote token. A remote is included when the caller has
+/// `Resource.Audit` on it or on something below it.
+#[api(
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+        },
+    },
+    returns: {
+        type: Array,
+        description: "PVE remotes visible to the caller. Each item has an `id`.",
+    },
+    access: {
+        permission: &Permission::Anybody,
+        description: "Requires the extension privilege, Resource.Audit for vm-create.",
+    },
+)]
+async fn bridge_remotes(id: String, rpcenv: &mut dyn RpcEnvironment) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    super::vm_bridge::list_pve_remotes(&access)
+}
+
+/// Read the global VM creation defaults.
+#[api(
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+        },
+    },
+    returns: {
+        type: Object,
+        description: "Defaults shared by every user of this PDM.",
+        properties: {},
+        additional_properties: true,
+    },
+    access: {
+        permission: &Permission::Anybody,
+        description: "Requires the extension privilege, Resource.Audit for vm-create.",
+    },
+)]
+async fn bridge_get_settings(id: String, rpcenv: &mut dyn RpcEnvironment) -> Result<Value, Error> {
+    let _access = use_bridge(rpcenv, &id)?;
+    Ok(super::vm_bridge::settings_value())
+}
+
+/// Store the global VM creation defaults.
+#[api(
+    protected: true,
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+            vmid_start: {
+                type: Integer,
+                optional: true,
+                minimum: 100,
+                maximum: 999_999_999,
+                description: "Lowest VMID the create page may suggest.",
+            },
+            disk_storage: {
+                type: String,
+                optional: true,
+                description: "Default disk storage name, applied when that storage exists on the selected node.",
+            },
+            iso_storage: {
+                type: String,
+                optional: true,
+                description: "Default ISO storage name.",
+            },
+            bridge: {
+                type: String,
+                optional: true,
+                description: "Default network bridge name.",
+            },
+        },
+    },
+    access: {
+        permission: &Permission::Anybody,
+        description: "Requires Resource.Modify on a resource, or System.Modify.",
+    },
+)]
+async fn bridge_put_settings(
+    id: String,
+    vmid_start: Option<u64>,
+    disk_storage: Option<String>,
+    iso_storage: Option<String>,
+    bridge: Option<String>,
+    rpcenv: &mut dyn RpcEnvironment,
+) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    let body = serde_json::to_vec(&json!({
+        "vmid_start": vmid_start.unwrap_or(100),
+        "disk_storage": disk_storage.unwrap_or_default(),
+        "iso_storage": iso_storage.unwrap_or_default(),
+        "bridge": bridge.unwrap_or_default(),
+    }))?;
+    super::vm_bridge::write_settings(&access, &body)
+}
+
+/// List nodes of a PVE remote.
+#[api(
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+            remote: { schema: REMOTE_ID_SCHEMA },
+        },
+    },
+    returns: {
+        type: Array,
+        description: "Nodes reported by the remote. Each item has a `node` name.",
+    },
+    access: {
+        permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),
+        description: "Also requires the extension privilege.",
+    },
+)]
+async fn bridge_nodes(
+    id: String,
+    remote: String,
+    rpcenv: &mut dyn RpcEnvironment,
+) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    super::vm_bridge::list_nodes(&access, &remote).await
+}
+
+/// Suggest the next free VMID.
+///
+/// The suggestion is not below the configured start and is after the highest guest on `node` when
+/// that node is given. PVE still chooses the next id that is free on the whole cluster.
+#[api(
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+            remote: { schema: REMOTE_ID_SCHEMA },
+            node: {
+                schema: NODE_SCHEMA,
+                optional: true,
+            },
+        },
+    },
+    returns: {
+        description: "Next free VMID.",
+        type: String,
+    },
+    access: {
+        permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),
+    },
+)]
+async fn bridge_nextid(
+    id: String,
+    remote: String,
+    node: Option<String>,
+    rpcenv: &mut dyn RpcEnvironment,
+) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    super::vm_bridge::nextid(&access, &remote, node.as_deref()).await
+}
+
+/// List storages on one node.
+#[api(
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+            remote: { schema: REMOTE_ID_SCHEMA },
+            node: { schema: NODE_SCHEMA },
+        },
+    },
+    returns: {
+        type: Array,
+        description: "Enabled storages. `content` says whether a storage holds images or ISOs.",
+    },
+    access: {
+        permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),
+    },
+)]
+async fn bridge_storages(
+    id: String,
+    remote: String,
+    node: String,
+    rpcenv: &mut dyn RpcEnvironment,
+) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    super::vm_bridge::storages(&access, &remote, &node).await
+}
+
+/// List network bridges on one node.
+#[api(
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+            remote: { schema: REMOTE_ID_SCHEMA },
+            node: { schema: NODE_SCHEMA },
+        },
+    },
+    returns: {
+        type: Array,
+        description: "Bridge interfaces. Each item has an `iface` name.",
+    },
+    access: {
+        permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),
+    },
+)]
+async fn bridge_networks(
+    id: String,
+    remote: String,
+    node: String,
+    rpcenv: &mut dyn RpcEnvironment,
+) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    super::vm_bridge::networks(&access, &remote, &node).await
+}
+
+/// List ISO or template volumes on one storage.
+#[api(
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+            remote: { schema: REMOTE_ID_SCHEMA },
+            node: { schema: NODE_SCHEMA },
+            storage: {
+                type: String,
+                description: "Storage id on the node.",
+            },
+            content: {
+                type: String,
+                optional: true,
+                description: "Volume kind: iso, vztmpl or import. Defaults to iso.",
+            },
+        },
+    },
+    returns: {
+        type: Array,
+        description: "Volumes. Use `volid`, for example `local:iso/image.iso`, as ide2.",
+    },
+    access: {
+        permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),
+    },
+)]
+async fn bridge_content(
+    id: String,
+    remote: String,
+    node: String,
+    storage: String,
+    content: Option<String>,
+    rpcenv: &mut dyn RpcEnvironment,
+) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    super::vm_bridge::content(
+        &access,
+        &remote,
+        &node,
+        &storage,
+        content.as_deref().unwrap_or("iso"),
+    )
+    .await
+}
+
+/// Create a QEMU guest.
+///
+/// The remote token stays in PDM. Only allowlisted create parameters are forwarded. Host devices
+/// and restore are rejected.
+#[api(
+    protected: true,
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+            remote: { schema: REMOTE_ID_SCHEMA },
+            node: { schema: NODE_SCHEMA },
+            params: {
+                type: Object,
+                optional: true,
+                description: "Allowlisted QEMU parameters: vmid, name, memory, cores, scsi0, ide2, net0 and the other create keys. ide2 must be a volume id such as local:iso/image.iso,media=cdrom.",
+                properties: {},
+                additional_properties: true,
+            },
+        },
+    },
+    returns: {
+        type: Object,
+        description: "remote, node, vmid and the PVE UPID.",
+        properties: {},
+        additional_properties: true,
+    },
+    access: {
+        permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_CREATE, false),
+        description: "Also requires the extension privilege.",
+    },
+)]
+async fn bridge_create(
+    id: String,
+    remote: String,
+    node: String,
+    params: Option<Value>,
+    rpcenv: &mut dyn RpcEnvironment,
+) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    let body = serde_json::to_vec(&json!({
+        "remote": remote,
+        "node": node,
+        "params": params.unwrap_or_else(|| json!({})),
+    }))?;
+    super::vm_bridge::create(&access, &body).await
+}
+
+/// Clone a QEMU guest.
+#[api(
+    protected: true,
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+            remote: { schema: REMOTE_ID_SCHEMA },
+            node: { schema: NODE_SCHEMA },
+            vmid: {
+                type: Integer,
+                minimum: 100,
+                description: "Source guest id.",
+            },
+            params: {
+                type: Object,
+                optional: true,
+                description: "Allowlisted clone parameters, including newid, name, full and storage.",
+                properties: {},
+                additional_properties: true,
+            },
+        },
+    },
+    returns: {
+        type: Object,
+        description: "remote, node, vmid and the PVE UPID.",
+        properties: {},
+        additional_properties: true,
+    },
+    access: {
+        permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_CREATE, false),
+    },
+)]
+async fn bridge_clone(
+    id: String,
+    remote: String,
+    node: String,
+    vmid: u64,
+    params: Option<Value>,
+    rpcenv: &mut dyn RpcEnvironment,
+) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    let body = serde_json::to_vec(&json!({
+        "remote": remote,
+        "node": node,
+        "vmid": vmid,
+        "params": params.unwrap_or_else(|| json!({})),
+    }))?;
+    super::vm_bridge::clone_vm(&access, &body).await
+}
+
+/// Start a guest after it has been created.
+#[api(
+    protected: true,
+    input: {
+        properties: {
+            id: { schema: ID_SCHEMA },
+            remote: { schema: REMOTE_ID_SCHEMA },
+            node: { schema: NODE_SCHEMA },
+            vmid: {
+                type: Integer,
+                minimum: 100,
+                description: "Guest to start.",
+            },
+        },
+    },
+    returns: {
+        type: Object,
+        description: "remote, node, vmid and the PVE UPID.",
+        properties: {},
+        additional_properties: true,
+    },
+    access: {
+        permission: &Permission::Privilege(
+            &["resource", "{remote}", "guest", "{vmid}"],
+            PRIV_RESOURCE_POWER_MANAGEMENT,
+            false,
+        ),
+    },
+)]
+async fn bridge_start(
+    id: String,
+    remote: String,
+    node: String,
+    vmid: u64,
+    rpcenv: &mut dyn RpcEnvironment,
+) -> Result<Value, Error> {
+    let access = use_bridge(rpcenv, &id)?;
+    let body = serde_json::to_vec(&json!({
+        "remote": remote,
+        "node": node,
+        "vmid": vmid,
+    }))?;
+    super::vm_bridge::start(&access, &body).await
+}
+
+#[sortable]
+const BRIDGE_SUBDIRS: SubdirMap = &sorted!([
+    ("clone", &Router::new().post(&API_METHOD_BRIDGE_CLONE)),
+    ("content", &Router::new().get(&API_METHOD_BRIDGE_CONTENT)),
+    ("create", &Router::new().post(&API_METHOD_BRIDGE_CREATE)),
+    ("networks", &Router::new().get(&API_METHOD_BRIDGE_NETWORKS)),
+    ("nextid", &Router::new().get(&API_METHOD_BRIDGE_NEXTID)),
+    ("nodes", &Router::new().get(&API_METHOD_BRIDGE_NODES)),
+    ("remotes", &Router::new().get(&API_METHOD_BRIDGE_REMOTES)),
+    (
+        "settings",
+        &Router::new()
+            .get(&API_METHOD_BRIDGE_GET_SETTINGS)
+            .post(&API_METHOD_BRIDGE_PUT_SETTINGS)
+    ),
+    ("start", &Router::new().post(&API_METHOD_BRIDGE_START)),
+    ("storages", &Router::new().get(&API_METHOD_BRIDGE_STORAGES)),
+]);
+
+const BRIDGE_ROUTER: Router = Router::new()
+    .get(&list_subdirs_api_method!(BRIDGE_SUBDIRS))
+    .subdirs(BRIDGE_SUBDIRS);
+
 const API_LEAF: Router = Router::new()
     .get(&API_METHOD_PROXY)
     .post(&API_METHOD_PROXY)
@@ -379,6 +815,7 @@ const API_1: Router = Router::new()
     .match_all("b", &API_2);
 
 const API_PROXY: Router = Router::new()
+    .subdirs(&[("bridge", &BRIDGE_ROUTER)])
     .get(&API_METHOD_PROXY)
     .post(&API_METHOD_PROXY)
     .put(&API_METHOD_PROXY)

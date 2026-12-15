@@ -96,12 +96,12 @@ pub async fn handle(
         .unwrap())
 }
 
-async fn list_nodes(access: &Access, remote: &str) -> Result<Value, Error> {
+pub(crate) async fn list_nodes(access: &Access, remote: &str) -> Result<Value, Error> {
     let remote = pve_remote(access, remote, PRIV_RESOURCE_AUDIT)?;
     pve_get(&remote, "/api2/extjs/nodes").await
 }
 
-async fn nextid(access: &Access, remote: &str, node: Option<&str>) -> Result<Value, Error> {
+pub(crate) async fn nextid(access: &Access, remote: &str, node: Option<&str>) -> Result<Value, Error> {
     let settings = read_settings();
     let mut floor = next_floor(settings.vmid_start, None);
     let remote = pve_remote(access, remote, PRIV_RESOURCE_AUDIT)?;
@@ -115,7 +115,7 @@ async fn nextid(access: &Access, remote: &str, node: Option<&str>) -> Result<Val
     pve_get(&remote, &format!("/api2/extjs/cluster/nextid?vmid={floor}")).await
 }
 
-fn list_pve_remotes(access: &Access) -> Result<Value, Error> {
+pub(crate) fn list_pve_remotes(access: &Access) -> Result<Value, Error> {
     let mut remotes = Vec::new();
     for (id, remote) in access.remotes()? {
         if remote.ty != RemoteType::Pve || remote.is_disabled() {
@@ -132,7 +132,7 @@ fn list_pve_remotes(access: &Access) -> Result<Value, Error> {
     Ok(Value::Array(remotes))
 }
 
-async fn storages(access: &Access, remote: &str, node: &str) -> Result<Value, Error> {
+pub(crate) async fn storages(access: &Access, remote: &str, node: &str) -> Result<Value, Error> {
     let node = pve_name(node, "node")?;
     let remote = pve_remote(access, remote, PRIV_RESOURCE_AUDIT)?;
     pve_get(
@@ -142,7 +142,7 @@ async fn storages(access: &Access, remote: &str, node: &str) -> Result<Value, Er
     .await
 }
 
-async fn networks(access: &Access, remote: &str, node: &str) -> Result<Value, Error> {
+pub(crate) async fn networks(access: &Access, remote: &str, node: &str) -> Result<Value, Error> {
     let node = pve_name(node, "node")?;
     let remote = pve_remote(access, remote, PRIV_RESOURCE_AUDIT)?;
     pve_get(
@@ -152,7 +152,7 @@ async fn networks(access: &Access, remote: &str, node: &str) -> Result<Value, Er
     .await
 }
 
-async fn content(
+pub(crate) async fn content(
     access: &Access,
     remote: &str,
     node: &str,
@@ -172,7 +172,7 @@ async fn content(
     .await
 }
 
-async fn create(access: &Access, body: &[u8]) -> Result<Value, Error> {
+pub(crate) async fn create(access: &Access, body: &[u8]) -> Result<Value, Error> {
     let request: BridgeWrite = serde_json::from_slice(body)
         .map_err(|err| http_err!(BAD_REQUEST, "invalid create request: {err}"))?;
     let node = pve_name(&request.node, "node")?;
@@ -195,7 +195,7 @@ async fn create(access: &Access, body: &[u8]) -> Result<Value, Error> {
     }))
 }
 
-async fn clone_vm(access: &Access, body: &[u8]) -> Result<Value, Error> {
+pub(crate) async fn clone_vm(access: &Access, body: &[u8]) -> Result<Value, Error> {
     let request: BridgeWrite = serde_json::from_slice(body)
         .map_err(|err| http_err!(BAD_REQUEST, "invalid clone request: {err}"))?;
     let node = pve_name(&request.node, "node")?;
@@ -225,7 +225,7 @@ async fn clone_vm(access: &Access, body: &[u8]) -> Result<Value, Error> {
     }))
 }
 
-async fn start(access: &Access, body: &[u8]) -> Result<Value, Error> {
+pub(crate) async fn start(access: &Access, body: &[u8]) -> Result<Value, Error> {
     let request: BridgeWrite = serde_json::from_slice(body)
         .map_err(|err| http_err!(BAD_REQUEST, "invalid start request: {err}"))?;
     let node = pve_name(&request.node, "node")?;
@@ -456,14 +456,18 @@ impl CreateSettings {
     }
 }
 
-fn read_settings() -> CreateSettings {
+pub(crate) fn settings_value() -> Value {
+    serde_json::to_value(read_settings()).unwrap_or(Value::Null)
+}
+
+pub(crate) fn read_settings() -> CreateSettings {
     std::fs::read(SETTINGS_PATH)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
-fn write_settings(access: &Access, body: &[u8]) -> Result<Value, Error> {
+pub(crate) fn write_settings(access: &Access, body: &[u8]) -> Result<Value, Error> {
     if access.check(&["system"], PRIV_SYS_MODIFY).is_err()
         && !access.any_below(&["resource"], PRIV_RESOURCE_MODIFY)?
     {

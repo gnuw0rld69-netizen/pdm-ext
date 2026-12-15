@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 use std::ops::Deref;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 
-use anyhow::Error;
+use anyhow::{Error, format_err};
 use proxmox_access_control::acl::{self, AclTree};
 use proxmox_access_control::init::AccessControlConfig as _;
 use proxmox_product_config::ApiLockGuard;
@@ -13,6 +13,7 @@ use pdm_api_types::remotes::Remote;
 use pdm_api_types::{
     AccessControlConfig, Authid, ConfigDigest, PRIV_RESOURCE_MODIFY, acl_path_components,
 };
+use pdm_config::read_stamped;
 use proxmox_section_config::typed::SectionConfigData;
 
 use super::Access;
@@ -33,67 +34,85 @@ fn acl_revision() -> Stamp {
         .map_or(Stamp::Untracked, |path| Stamp::read(path))
 }
 
-/// Load the ACL tree, reusing the last parsed copy while the file's revision [`Stamp`] is
-/// unchanged. Keying on device, inode, length, and mtime (plus file absence) avoids stale reads
-/// when `acl.cfg` is replaced or removed within one coarse filesystem timestamp tick.
-fn cached_acl() -> Result<(Stamp, Arc<AclTree>), Error> {
-    static CACHE: RwLock<Option<(Stamp, Arc<AclTree>)>> = RwLock::new(None);
-    let before = acl_revision();
-    if before.cacheable() {
-        if let Some((revision, acl)) = CACHE.read().unwrap().as_ref() {
-            if *revision == before {
-                return Ok((before, Arc::clone(acl)));
-            }
-        }
-    }
+/// Read `acl.cfg` directly from disk, binding its [`Stamp`] to the opened file descriptor (or
+/// [`Stamp::Missing`] on `ENOENT`). Retries if an in-place modification is detected while reading.
+fn read_uncached_acl() -> Result<(Stamp, Arc<AclTree>), Error> {
+    let Some(path) = super::ACL_FILE.get() else {
+        return Ok((Stamp::Untracked, Arc::new(acl::config()?.0)));
+    };
+
     for _ in 0..3 {
-        let before = acl_revision();
-        let acl = Arc::new(acl::config()?.0);
-        let after = acl_revision();
-        if before == after {
-            if before.cacheable() {
-                *CACHE.write().unwrap() = Some((before.clone(), Arc::clone(&acl)));
-            }
-            return Ok((before, acl));
+        let file = read_stamped(path)
+            .map_err(|err| format_err!("unable to read '{}' - {err}", path.display()))?;
+        if !file.stable {
+            continue;
         }
+        let acl = Arc::new(AclTree::from_raw(&file.content)?);
+        return Ok((file.stamp, acl));
     }
+
     Err(PlacementError::Changing.into())
 }
 
-/// One authorization snapshot. Ordinary namespaces need no remote or folder configuration.
-pub struct PlacementPermissions {
-    acl: Arc<AclTree>,
-    placement: Placement,
+/// Load the ACL tree, reusing the last parsed copy while the file's revision [`Stamp`] is
+/// unchanged. Derives the cached stamp directly from the opened file descriptor (or `ENOENT` on
+/// open) so `Missing` can never be paired with content read from a briefly present file.
+fn cached_acl() -> Result<(Stamp, Arc<AclTree>), Error> {
+    static CACHE: RwLock<Option<(Stamp, Arc<AclTree>)>> = RwLock::new(None);
+    let current = acl_revision();
+    if current.cacheable() {
+        if let Some((revision, acl)) = CACHE.read().unwrap().as_ref() {
+            if *revision == current {
+                return Ok((current, Arc::clone(acl)));
+            }
+        }
+    }
+
+    let (stamp, acl) = read_uncached_acl()?;
+    if stamp.cacheable() {
+        *CACHE.write().unwrap() = Some((stamp.clone(), Arc::clone(&acl)));
+    }
+    Ok((stamp, acl))
 }
 
-enum Placement {
-    /// From the shared cache, on first use, if the ACL revision is still the one loaded.
-    Cached(
-        PdmApplication,
-        Stamp,
-        OnceLock<Result<Arc<PlacementIndex>, PlacementError>>,
-    ),
-    /// Read from the files up front.
-    Loaded(Box<PlacementIndex>),
+/// One ACL and the placement of remotes and folders at the time of the check. Later edits do
+/// not affect this snapshot. Checks outside the inventory can use the ACL even if placement failed.
+pub struct PlacementPermissions {
+    acl: Arc<AclTree>,
+    placement: Result<Arc<PlacementIndex>, PlacementError>,
 }
 
 impl PlacementPermissions {
+    /// Read placement while the ACL is unchanged so an old grant cannot apply to a new move.
     pub fn new(app: &PdmApplication) -> Result<Arc<Self>, Error> {
-        let (revision, acl) = cached_acl()?;
-        Ok(Arc::new(Self {
-            acl,
-            placement: Placement::Cached(app.clone(), revision, OnceLock::new()),
-        }))
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            let (revision, acl) = cached_acl()?;
+            let placement = app.placement();
+            if acl_revision() == revision {
+                return Ok(Arc::new(Self { acl, placement }));
+            }
+
+            if attempts == 3 {
+                // Login and local privilege checks only need the ACL.
+                return Ok(Arc::new(Self {
+                    acl,
+                    placement: Err(PlacementError::Changing),
+                }));
+            }
+        }
     }
 
     pub(super) fn loaded(app: &PdmApplication) -> Result<Arc<Self>, Error> {
-        for _ in 0..2 {
-            let revision = acl_revision();
-            let acl = Arc::new(acl::config()?.0);
+        for _ in 0..3 {
+            let (revision, acl) = read_uncached_acl()?;
             let index = PlacementIndex::load(app.product_config(), app.remote_config());
             if acl_revision() == revision {
-                let placement = Placement::Loaded(Box::new(index));
-                return Ok(Arc::new(Self { acl, placement }));
+                return Ok(Arc::new(Self {
+                    acl,
+                    placement: Ok(Arc::new(index)),
+                }));
             }
         }
         Err(PlacementError::Changing.into())
@@ -108,24 +127,17 @@ impl PlacementPermissions {
         );
         Arc::new(Self {
             acl: Arc::new(AclTree::new()),
-            placement: Placement::Loaded(Box::new(index)),
+            placement: Ok(Arc::new(index)),
         })
     }
 
+    /// Return the placement index paired with this snapshot.
+    ///
+    /// Note that `Ok(index)` only guarantees the index was paired with the ACL; individual sources
+    /// inside it ([`PlacementIndex::remotes`] and [`PlacementIndex::folders`]) may still report
+    /// errors if their underlying configuration files are invalid or unavailable.
     pub fn placement(&self) -> Result<&PlacementIndex, PlacementError> {
-        match &self.placement {
-            Placement::Cached(app, revision, index) => index
-                .get_or_init(|| {
-                    let index = app.placement()?;
-                    match acl_revision() == *revision {
-                        true => Ok(index),
-                        false => Err(PlacementError::Changing),
-                    }
-                })
-                .as_deref()
-                .map_err(|err| *err),
-            Placement::Loaded(index) => Ok(index),
-        }
+        self.placement.as_deref().map_err(|err| *err)
     }
 
     fn remote_config(&self) -> Result<&(SectionConfigData<Remote>, ConfigDigest), PlacementError> {

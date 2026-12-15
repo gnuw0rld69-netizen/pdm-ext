@@ -8,8 +8,8 @@ use proxmox_auth_api::ticket::Ticket;
 use proxmox_auth_api::{HMACKey, Keyring};
 use proxmox_router::{Permission, check_api_permission};
 use proxmox_section_config::typed::ApiSectionDataEntry;
-use server::acl::Access;
-use server::context::PlacementError;
+use server::acl::{Access, PlacementPermissions};
+use server::context::{ContextFactory, Home, PlacementError};
 
 pub mod common;
 
@@ -99,33 +99,110 @@ async fn signed_ticket_and_local_privileges_do_not_require_inventory() -> Result
 }
 
 #[tokio::test]
-async fn placement_is_refused_once_the_acl_file_was_replaced() -> Result<(), Error> {
+async fn snapshot_stays_consistent_after_acl_and_placement_changes() -> Result<(), Error> {
     let test = common::exclusive_app(common::TestApplication::new);
     let app = &test.app;
-    std::fs::write(
-        app.product_config().config_dir().join("folders.cfg"),
-        "folder: site\n",
-    )?;
-    app.remote_config().write(Remote::parse_section_config(
-        "test",
-        "pve: pve\n\tauthid admin@test!pdm\n\tnodes 10.0.0.1\n\ttoken secret\n\tfolder site\n",
-    )?)?;
-    let entries = "acl:1:/access/acl:reader@pdm:Auditor\nacl:1:/folder/site:reader@pdm:Auditor";
-    common::set_acl(entries)?;
+    let folders_path = app.product_config().config_dir().join("folders.cfg");
+    std::fs::write(&folders_path, "folder: site\n")?;
+    let unfiled = "pve: pve\n\tauthid admin@test!pdm\n\tnodes 10.0.0.1\n\ttoken -\n";
+    let filed = format!("{unfiled}\tfolder site\n");
+    let write_remote = |raw: &str| {
+        app.remote_config()
+            .write(Remote::parse_section_config("test", raw)?)
+    };
+    write_remote(unfiled)?;
+    common::set_acl("acl:1:/access/acl:reader@pdm:Auditor\nacl:1:/folder/site:reader@pdm:Auditor")?;
     let reader: Authid = "reader@pdm".parse()?;
-    let access = Access::for_caller(reader.clone(), app)?;
-    let acl_privs = access.privs(&["access", "acl"]);
+
+    let before = Access::for_caller(reader.clone(), app)?;
+    let acl_privs = before.privs(&["access", "acl"]);
     assert_ne!(acl_privs, 0);
 
-    // the same entries in a new file
-    common::set_acl(entries)?;
-    assert_eq!(access.placement().err(), Some(PlacementError::Changing));
-    assert!(!access.may_audit(&["resource", "pve"]));
-    assert_eq!(access.privs(&["access", "acl"]), acl_privs);
+    // Revoke the folder grant and file the remote into `site`. At no point did `reader@pdm` have
+    // access to `pve`: the existing snapshot must keep its pre-change placement without returning
+    // 503, and a fresh snapshot must see the revoked ACL.
+    common::set_acl("acl:1:/access/acl:reader@pdm:Auditor")?;
+    write_remote(&filed)?;
+    // The first placement lookup on this snapshot must still see the original home.
+    assert_eq!(before.placement()?.home("pve")?, Home::Unfiled);
+    assert!(!before.may_audit(&["resource", "pve"]));
+    assert_eq!(before.privs(&["access", "acl"]), acl_privs);
 
-    let access = Access::for_caller(reader, app)?;
-    assert!(access.placement().is_ok());
-    assert!(access.may_audit(&["resource", "pve"]));
+    let after = Access::for_caller(reader.clone(), app)?;
+    assert_eq!(after.placement()?.home("pve")?, Home::Filed("site"));
+    assert!(!after.may_audit(&["resource", "pve"]));
+
+    // Re-granting the folder invalidates on ACL change and allows a fresh snapshot to audit `pve`.
+    common::set_acl("acl:1:/folder/site:reader@pdm:Auditor")?;
+    let granted = Access::for_caller(reader.clone(), app)?;
+    assert!(granted.may_audit(&["resource", "pve"]));
+
+    // Moving the remote out of the folder removes the inherited grant.
+    write_remote(unfiled)?;
+    assert!(!Access::for_caller(reader.clone(), app)?.may_audit(&["resource", "pve"]));
+
+    // Move it back, then remove the folder without changing the remote or the ACL.
+    write_remote(&filed)?;
+    assert!(Access::for_caller(reader.clone(), app)?.may_audit(&["resource", "pve"]));
+
+    let tmp = folders_path.with_extension("new");
+    std::fs::write(&tmp, "")?;
+    std::fs::rename(&tmp, &folders_path)?;
+    let unfoldered = Access::for_caller(reader, app)?;
+    assert!(!unfoldered.may_audit(&["resource", "pve"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn permissions_follow_inventory_refresh_when_stamps_repeat() -> Result<(), Error> {
+    let test = common::exclusive_app(common::TestApplication::new);
+    let app = &test.app;
+    let dir = app.product_config().config_dir();
+    std::fs::write(dir.join("folders.cfg"), "folder: east\n\nfolder: west\n")?;
+    let path = dir.join("remotes.cfg");
+    let saved = dir.join("remotes.saved");
+    let east = "pve: pve\n\tauthid admin@test!pdm\n\tnodes 10.0.0.1\n\ttoken -\n\tfolder east\n";
+    std::fs::write(&path, east)?;
+    let mtime = std::fs::metadata(&path)?.modified()?;
+    common::set_acl("acl:1:/folder/east:reader@pdm:Auditor")?;
+    let reader: Authid = "reader@pdm".parse()?;
+    let before = Access::for_caller(reader.clone(), app)?;
+    assert!(before.may_audit(&["resource", "pve"]));
+
+    // The background inventory refresh reads placement without looking up permissions.
+    std::fs::rename(&path, &saved)?;
+    assert_eq!(app.placement()?.home("pve")?, Home::Unknown);
+
+    // Reuse the saved inode to simulate two equal-size replacements in one timestamp tick
+    // without depending on the filesystem's inode allocation policy.
+    std::fs::write(&saved, east.replace("east", "west"))?;
+    std::fs::File::options()
+        .write(true)
+        .open(&saved)?
+        .set_modified(mtime)?;
+    std::fs::rename(&saved, &path)?;
+    let after = Access::for_caller(reader, app)?;
+    assert_eq!(after.placement()?.home("pve")?, Home::Filed("west"));
+    assert!(!after.may_audit(&["resource", "pve"]));
+    assert!(before.may_audit(&["resource", "pve"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn placement_churn_still_allows_local_auth() -> Result<(), Error> {
+    let _turn = common::exclusive_app(common::TestApplication::new);
+    common::set_acl("acl:1:/access/acl:reader@pdm:Auditor")?;
+    let mut factory = common::TestApplication::new();
+    factory.after_remote_config_read = Some(|path| {
+        // Replace the file on every attempt, before the cache can verify its stamp.
+        proxmox_sys::fs::replace_file(path, b"", Default::default(), false).unwrap();
+    });
+    let app = factory.make_pdm_application()?;
+
+    let perms = PlacementPermissions::new(&app)?;
+    let reader: Authid = "reader@pdm".parse()?;
+    assert_ne!(perms.lookup_privs(&reader, &["access", "acl"]), 0);
+    assert_eq!(perms.placement().err(), Some(PlacementError::Changing));
     Ok(())
 }
 
@@ -136,8 +213,10 @@ async fn acl_cache_reloads_when_replaced_with_same_mtime() -> Result<(), Error> 
     let acl_path = common::test_setup().join("acl.cfg");
     let reader: Authid = "reader@pdm".parse()?;
 
-    let grant = "acl:1:/access/acl:reader@pdm:Auditor";
-    common::set_acl(grant)?;
+    let grant_reader = "acl:1:/access/acl:reader@pdm:Auditor";
+    let grant_other = "acl:1:/access/acl:other1@pdm:Auditor";
+    assert_eq!(grant_reader.len(), grant_other.len());
+    common::set_acl(grant_reader)?;
     let mtime = std::fs::metadata(&acl_path)?.modified()?;
     assert_ne!(
         Access::for_caller(reader.clone(), app)?.privs(&["access", "acl"]),
@@ -156,13 +235,20 @@ async fn acl_cache_reloads_when_replaced_with_same_mtime() -> Result<(), Error> 
         Ok(())
     };
 
+    // Equal-length replacement with the exact same mtime isolates the inode check from size.
+    set_acl_same_mtime(grant_other)?;
+    assert_eq!(
+        Access::for_caller(reader.clone(), app)?.privs(&["access", "acl"]),
+        0
+    );
+
     set_acl_same_mtime("")?;
     assert_eq!(
         Access::for_caller(reader.clone(), app)?.privs(&["access", "acl"]),
         0
     );
 
-    set_acl_same_mtime(grant)?;
+    set_acl_same_mtime(grant_reader)?;
     assert_ne!(
         Access::for_caller(reader.clone(), app)?.privs(&["access", "acl"]),
         0
@@ -175,7 +261,7 @@ async fn acl_cache_reloads_when_replaced_with_same_mtime() -> Result<(), Error> 
         0
     );
 
-    set_acl_same_mtime(grant)?;
+    set_acl_same_mtime(grant_reader)?;
     assert_ne!(
         Access::for_caller(reader, app)?.privs(&["access", "acl"]),
         0

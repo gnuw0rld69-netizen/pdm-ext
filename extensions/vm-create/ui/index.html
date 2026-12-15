@@ -327,17 +327,45 @@
         if (!remotes.length) status("PDM returned no PVE remote for this login.", true);
       });
     }
+    function pdmGet(path) {
+      return fetch("/api2/json" + path, { credentials: "same-origin", headers: headers() }).then(function (response) {
+        return response.text().then(function (text) {
+          var body = parseBody(text);
+          if (!response.ok) {
+            var message = typeof body === "string" ? body : (body.message || response.statusText);
+            throw new Error(message || response.statusText);
+          }
+          return asList(body);
+        });
+      });
+    }
+    function nodeItems(data) {
+      var seen = {};
+      return asList(data).map(function (node) {
+        var type = String(node.type || "").toLowerCase();
+        if (type && type !== "node") return "";
+        return node.node || node.name || "";
+      }).filter(function (name) {
+        if (!name || seen[name]) return false;
+        seen[name] = true;
+        return true;
+      }).map(function (name) { return { value: name, label: name }; });
+    }
     function loadNodes(remote, select) {
       if (!remote) {
         fill(select, [], "Select a remote");
         return Promise.resolve();
       }
-      return api("/nodes?remote=" + encodeURIComponent(remote)).then(function (data) {
-        var nodes = asList(data).map(function (node) {
-          var name = node.node || node.name || "";
-          return { value: name, label: name };
-        }).filter(function (node) { return node.value; });
-        fill(select, nodes, "No node");
+      var id = encodeURIComponent(remote);
+      // Same list the PDM node selector uses. The bridge call is only a fallback.
+      return pdmGet("/pve/remotes/" + id + "/resources?kind=node").catch(function () {
+        return pdmGet("/pve/remotes/" + id + "/nodes");
+      }).catch(function () {
+        return api("/nodes?remote=" + id);
+      }).then(function (data) {
+        var nodes = nodeItems(data);
+        fill(select, nodes, nodes.length ? "" : "No node");
+        if (!nodes.length) status("PDM returned no node for " + remote + ".", true);
       });
     }
     function suggestVmid() {
@@ -357,8 +385,14 @@
       if (!remote || !node) return Promise.resolve();
       status("Loading " + remote + " / " + node + "…");
       suggestVmid();
-      var storageReq = api("/storages?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node));
-      var networkReq = api("/networks?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node));
+      var remoteId = encodeURIComponent(remote);
+      var nodeId = encodeURIComponent(node);
+      var storageReq = pdmGet("/pve/remotes/" + remoteId + "/nodes/" + nodeId + "/storage?enabled=1").catch(function () {
+        return api("/storages?remote=" + remoteId + "&node=" + nodeId);
+      });
+      var networkReq = pdmGet("/pve/remotes/" + remoteId + "/nodes/" + nodeId + "/network?interface-type=any-bridge").catch(function () {
+        return api("/networks?remote=" + remoteId + "&node=" + nodeId);
+      });
       return Promise.all([storageReq, networkReq]).then(function (results) {
         var storages = asList(results[0]);
         var disks = storages.filter(function (storage) {

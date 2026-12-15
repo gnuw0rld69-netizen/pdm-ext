@@ -61,7 +61,12 @@ fi
 cd "$SRC"
 VERSION="$(dpkg-parsechangelog -S Version)"
 API_DEB="${SRC}/${API_PKG}_${VERSION}_amd64.deb"
-UI_DEB="${SRC}/${UI_PKG}_${VERSION}_amd64.deb"
+# make deb-ui moves the UI deb next to the source tree. make -C ui deb leaves it in ui/.
+if [[ -f "${SRC}/${UI_PKG}_${VERSION}_amd64.deb" ]]; then
+    UI_DEB="${SRC}/${UI_PKG}_${VERSION}_amd64.deb"
+else
+    UI_DEB="${SRC}/ui/${UI_PKG}_${VERSION}_amd64.deb"
+fi
 STAGE="${DIST}/pdm-update-${VERSION}"
 ARCHIVE="${DIST}/pdm-update-${VERSION}.tar.gz"
 
@@ -314,7 +319,7 @@ if [[ "$SKIP_UI" -eq 0 ]]; then
 fi
 if [[ ! -f "$API_DEB" || ! -f "$UI_DEB" ]]; then
     echo "missing deb: ${API_DEB} or ${UI_DEB}" >&2
-    echo "dpkg-buildpackage leaves the API deb next to the source tree; make deb-ui moves the UI deb there too" >&2
+    echo "API deb is next to the source tree. UI deb is either there or in ui/, depending on make deb-ui versus make -C ui deb" >&2
     exit 1
 fi
 build_pdm_ext

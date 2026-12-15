@@ -69,13 +69,41 @@ cd /root/pdm-ext
 apt build-dep -y .
 ```
 
-`apt build-dep ui` на стенде не работает: в источниках нет строк `deb-src`. Зависимости интерфейса ставятся так:
+`apt build-dep ui` на стенде не работает: в источниках нет строк `deb-src`. Зависимости интерфейса в репозитории готовых пакетов PDM тоже нет. Их надо поставить из devel до `make deb`, иначе ядро соберётся, а UI остановится на `unmet build dependencies`:
 
 ```bash
 cd /root/pdm-ext/ui
-missing=$(dpkg-checkbuilddeps 2>&1 | sed -n 's/.*Unmet build dependencies: //p')
-if [ -n "$missing" ]; then apt install -y $missing; fi
+dpkg-checkbuilddeps || apt install -y $(dpkg-checkbuilddeps 2>&1 | sed -n 's/.*Unmet build dependencies: //p')
+dpkg-checkbuilddeps
 ```
+
+На стенде не хватало `esbuild`, `proxmox-wasm-builder`, `rust-grass` и крейтов `yew` / `pwt` / `proxmox-yew-comp`. Вместе с ними devel поднимает системные `rustc` и `cargo` с Debian 1.85 до backport (на этой сборке 1.94). Для ядра этого всё равно мало: его по-прежнему собирает rustup stable, поставленный выше.
+
+`make -C ui deb` сам делает `git submodule update --init` для `ui/pwt-assets`. Нужен доступ к `git://git.proxmox.com`.
+
+Интерфейс собирается системным `rustc` из devel, не rustup. Пакет `libstd-rust-dev-wasm32` ставит цель `wasm32-unknown-unknown` только для `/usr/bin/rustc`. Если в `PATH` раньше стоит `~/.rustup/toolchains/.../bin`, `proxmox-wasm-builder` падает с `can't find crate for core`. Перед UI:
+
+```bash
+unset RUSTC
+export PATH="/usr/bin:$PATH"
+hash -r
+rustc --version
+```
+
+`debian/rules` интерфейса включает fat LTO и `codegen-units = 1`. На 8 ГБ без swap `rustc` получает SIGKILL. Перед сборкой UI нужен swap и один поток:
+
+```bash
+if [ ! -f /swapfile ]; then
+  fallocate -l 8G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+fi
+swapon /swapfile
+export DEB_BUILD_OPTIONS=parallel=1
+make -C ui deb
+```
+
+Штатного swap на 4 ГБ не хватило: `rustc` всё равно получил SIGKILL. Файл `/swapfile` добавляется поверх него.
 
 После сборки файл `proxmox-devel.sources` можно удалить, чтобы `apt upgrade` не подтягивал devel-пакеты.
 
@@ -86,14 +114,20 @@ cd /root/pdm-ext
 make deb
 ```
 
-`make deb` собирает API и UI. Каталог `extensions/` копируется в дерево сборки, потому что `server` ссылается на него путём. В пакет ядра страницы расширений не входят: их версия не должна совпадать с `1.2.1`.
+`make deb` собирает API, затем UI. Каталог `extensions/` копируется в дерево сборки, потому что `server` ссылается на него путём. В пакет ядра страницы расширений не входят: их версия не должна совпадать с `1.2.1`.
 
-На выходе рядом с исходниками появятся:
+Если UI упал на зависимостях, пакеты ядра уже лежат рядом с исходниками. После `apt install` недостающего достаточно повторить только интерфейс, не собирая API заново:
 
-- `proxmox-datacenter-manager_1.2.1_*.deb`
-- `proxmox-datacenter-manager-ui_1.2.1_*.deb`
+```bash
+make -C ui deb
+```
 
-Точные имена смотреть через `ls *.deb`.
+На выходе:
+
+- `proxmox-datacenter-manager_1.2.1_amd64.deb` рядом с исходниками
+- `ui/proxmox-datacenter-manager-ui_1.2.1_amd64.deb`
+
+`make -C ui deb` кладёт пакет интерфейса в `ui/`, не в корень репозитория.
 
 ## 4. Установка поверх стенда
 
@@ -101,7 +135,7 @@ make deb
 
 ```bash
 apt-mark hold proxmox-datacenter-manager proxmox-datacenter-manager-ui
-dpkg -i proxmox-datacenter-manager_1.2.1_*.deb proxmox-datacenter-manager-ui_1.2.1_*.deb
+dpkg -i proxmox-datacenter-manager_1.2.1_amd64.deb ui/proxmox-datacenter-manager-ui_1.2.1_amd64.deb
 systemctl restart proxmox-datacenter-api proxmox-datacenter-privileged-api
 ```
 
@@ -118,12 +152,14 @@ journalctl -u proxmox-datacenter-api -n 40 --no-pager
 
 ## 5. Расширение создания VM
 
-Утилита `pdm-ext` в пакет ядра не входит. Собрать её тем же компилятором стенда:
+Утилита `pdm-ext` в пакет ядра не входит. Её собирает системный `cargo` после установки devel, не rustup: отдельная сборка не подхватывает фичи `tokio`, которые ядро включает через свой пакет. В `pdm-ext-manager` фича `sync` указана явно, иначе `tokio::sync::Mutex` не виден.
 
 ```bash
 cd /root/pdm-ext
+unset RUSTC CARGO_HOME
+export PATH="/usr/bin:$PATH"
 cargo build --manifest-path extensions/pdm-ext-cli/Cargo.toml --release
-install -m755 extensions/target/release/pdm-ext /usr/local/sbin/pdm-ext
+install -m755 extensions/pdm-ext-cli/target/release/pdm-ext /usr/local/sbin/pdm-ext
 ```
 
 Страница и манифест:

@@ -31,7 +31,7 @@ package together; the API reports the UI version from the installed `ui-version`
 
 For a host that already runs PDM, follow [build-stand.md](build-stand.md) instead of installing
 into an empty system. `scripts/build-stand-packages.sh` builds the same debs and packs them,
-with `pdm-ext` and the vm-create page, into an archive that can update another installed host.
+with `pdm-ext` and the create_vm page, into an archive that can update another installed host.
 
 To work on the UI against an already running PDM, from `ui/`:
 
@@ -49,17 +49,17 @@ cargo test --manifest-path extensions/pdm-ext-manager/Cargo.toml
 cargo build --manifest-path extensions/pdm-ext-cli/Cargo.toml --release
 ```
 
-`vm-create` has no binary. Its page and manifest are installed as a directory:
+`create_vm` has no binary. Its page and manifest are installed as a directory:
 
 ```text
-/usr/lib/pdm/extensions/vm-create/extension.toml
-/usr/lib/pdm/extensions/vm-create/ui/index.html
+/usr/lib/pdm/extensions/create_vm/extension.toml
+/usr/lib/pdm/extensions/create_vm/ui/index.html
 ```
 
 Then, as root:
 
 ```bash
-pdm-ext enable vm-create --root /usr/lib/pdm/extensions/vm-create
+pdm-ext enable create_vm --root /usr/lib/pdm/extensions/create_vm
 pdm-ext list
 pdm-ext check
 ```

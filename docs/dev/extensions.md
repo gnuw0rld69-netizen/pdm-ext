@@ -53,7 +53,7 @@ The API daemon starts the command with a cleared environment and `PDM_EXT_SOCKET
 request per connection, and should send `Content-Length`. `GET /` or `GET /ping` is a reasonable
 health check. See `extensions/examples/hello`.
 
-`vm-create` is a page-only extension. It opts into the `pve-qemu-create` bridge, so the API daemon
+`create_vm` is a page-only extension. It opts into the `pve-qemu-create` bridge, so the API daemon
 creates the guest itself after checking `Resource.Create` on the target remote. The extension
 process is not given the remote token. Passthrough (`hostpci`, `/dev/`) and restore (`archive`)
 are rejected before the remote is contacted.

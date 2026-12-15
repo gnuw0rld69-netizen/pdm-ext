@@ -24,7 +24,7 @@ use proxmox_router::{
 };
 use proxmox_schema::{ObjectSchema, Schema, StringSchema, api};
 use proxmox_sortable_macro::sortable;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::acl::{Access, auth_id};
 use crate::context::pdm_application;
@@ -372,7 +372,7 @@ fn use_bridge(rpcenv: &dyn RpcEnvironment, id: &str) -> Result<Access, Error> {
     },
     access: {
         permission: &Permission::Anybody,
-        description: "Requires the extension privilege, Resource.Audit for vm-create.",
+        description: "Requires the extension privilege, Resource.Audit for create_vm.",
     },
 )]
 async fn bridge_remotes(id: String, rpcenv: &mut dyn RpcEnvironment) -> Result<Value, Error> {
@@ -395,7 +395,7 @@ async fn bridge_remotes(id: String, rpcenv: &mut dyn RpcEnvironment) -> Result<V
     },
     access: {
         permission: &Permission::Anybody,
-        description: "Requires the extension privilege, Resource.Audit for vm-create.",
+        description: "Requires the extension privilege, Resource.Audit for create_vm.",
     },
 )]
 async fn bridge_get_settings(id: String, rpcenv: &mut dyn RpcEnvironment) -> Result<Value, Error> {
@@ -649,10 +649,15 @@ async fn bridge_content(
             id: { schema: ID_SCHEMA },
             remote: { schema: REMOTE_ID_SCHEMA },
             node: { schema: NODE_SCHEMA },
+            auto_vmid: {
+                type: Boolean,
+                optional: true,
+                description: "Assign the next free VMID when vmid is omitted. The id is not below the configured start and is free on the cluster.",
+            },
             params: {
                 type: Object,
                 optional: true,
-                description: "Allowlisted QEMU parameters: vmid, name, memory, cores, scsi0, ide2, net0 and the other create keys. ide2 must be a volume id such as local:iso/image.iso,media=cdrom.",
+                description: "Allowlisted QEMU parameters: vmid, name, memory, cores, scsi0, ide2, net0 and the other create keys. Omit vmid when auto_vmid is set. ide2 must be a volume id such as local:iso/image.iso,media=cdrom.",
                 properties: {},
                 additional_properties: true,
             },
@@ -673,14 +678,19 @@ async fn bridge_create(
     id: String,
     remote: String,
     node: String,
+    auto_vmid: Option<bool>,
     params: Option<Value>,
     rpcenv: &mut dyn RpcEnvironment,
 ) -> Result<Value, Error> {
     let access = use_bridge(rpcenv, &id)?;
+    let mut params = object_params(params)?;
+    if auto_vmid.unwrap_or(false) {
+        super::vm_bridge::fill_free_vmid(&access, &remote, &node, &mut params, "vmid").await?;
+    }
     let body = serde_json::to_vec(&json!({
         "remote": remote,
         "node": node,
-        "params": params.unwrap_or_else(|| json!({})),
+        "params": params,
     }))?;
     super::vm_bridge::create(&access, &body).await
 }
@@ -698,10 +708,15 @@ async fn bridge_create(
                 minimum: 100,
                 description: "Source guest id.",
             },
+            auto_vmid: {
+                type: Boolean,
+                optional: true,
+                description: "Assign the next free VMID as newid when newid is omitted.",
+            },
             params: {
                 type: Object,
                 optional: true,
-                description: "Allowlisted clone parameters, including newid, name, full and storage.",
+                description: "Allowlisted clone parameters, including newid, name, full and storage. Omit newid when auto_vmid is set.",
                 properties: {},
                 additional_properties: true,
             },
@@ -722,15 +737,20 @@ async fn bridge_clone(
     remote: String,
     node: String,
     vmid: u64,
+    auto_vmid: Option<bool>,
     params: Option<Value>,
     rpcenv: &mut dyn RpcEnvironment,
 ) -> Result<Value, Error> {
     let access = use_bridge(rpcenv, &id)?;
+    let mut params = object_params(params)?;
+    if auto_vmid.unwrap_or(false) {
+        super::vm_bridge::fill_free_vmid(&access, &remote, &node, &mut params, "newid").await?;
+    }
     let body = serde_json::to_vec(&json!({
         "remote": remote,
         "node": node,
         "vmid": vmid,
-        "params": params.unwrap_or_else(|| json!({})),
+        "params": params,
     }))?;
     super::vm_bridge::clone_vm(&access, &body).await
 }
@@ -780,28 +800,13 @@ async fn bridge_start(
     super::vm_bridge::start(&access, &body).await
 }
 
-#[sortable]
-const BRIDGE_SUBDIRS: SubdirMap = &sorted!([
-    ("clone", &Router::new().post(&API_METHOD_BRIDGE_CLONE)),
-    ("content", &Router::new().get(&API_METHOD_BRIDGE_CONTENT)),
-    ("create", &Router::new().post(&API_METHOD_BRIDGE_CREATE)),
-    ("networks", &Router::new().get(&API_METHOD_BRIDGE_NETWORKS)),
-    ("nextid", &Router::new().get(&API_METHOD_BRIDGE_NEXTID)),
-    ("nodes", &Router::new().get(&API_METHOD_BRIDGE_NODES)),
-    ("remotes", &Router::new().get(&API_METHOD_BRIDGE_REMOTES)),
-    (
-        "settings",
-        &Router::new()
-            .get(&API_METHOD_BRIDGE_GET_SETTINGS)
-            .post(&API_METHOD_BRIDGE_PUT_SETTINGS)
-    ),
-    ("start", &Router::new().post(&API_METHOD_BRIDGE_START)),
-    ("storages", &Router::new().get(&API_METHOD_BRIDGE_STORAGES)),
-]);
-
-const BRIDGE_ROUTER: Router = Router::new()
-    .get(&list_subdirs_api_method!(BRIDGE_SUBDIRS))
-    .subdirs(BRIDGE_SUBDIRS);
+fn object_params(params: Option<Value>) -> Result<Map<String, Value>, Error> {
+    match params {
+        Some(Value::Object(map)) => Ok(map),
+        Some(_) => http_bail!(BAD_REQUEST, "params must be an object"),
+        None => Ok(Map::new()),
+    }
+}
 
 const API_LEAF: Router = Router::new()
     .get(&API_METHOD_PROXY)
@@ -859,13 +864,26 @@ const UI_2: Router = Router::new().get(&API_METHOD_UI).match_all("c", &UI_3);
 const UI_1: Router = Router::new().get(&API_METHOD_UI).match_all("b", &UI_2);
 const UI_ROUTER: Router = Router::new().get(&API_METHOD_UI).match_all("a", &UI_1);
 
-// A router has one subroute. `match_all` on `/api` would replace a `bridge` child, so the
-// documented methods are a sibling. The page's old `/api/bridge` prefix is still handled by the
-// proxy intercept and is not a separate entry in the API viewer.
+// Plugin calls are direct children, so the URL is `/ext/create_vm/<call>`. `api` and `ui` stay
+// for the page and for other extensions, but docgen omits those catch-all trees.
 #[sortable]
 const ITEM_SUBDIRS: SubdirMap = &sorted!([
     ("api", &API_PROXY),
-    ("bridge", &BRIDGE_ROUTER),
+    ("clone", &Router::new().post(&API_METHOD_BRIDGE_CLONE)),
+    ("content", &Router::new().get(&API_METHOD_BRIDGE_CONTENT)),
+    ("create", &Router::new().post(&API_METHOD_BRIDGE_CREATE)),
+    ("networks", &Router::new().get(&API_METHOD_BRIDGE_NETWORKS)),
+    ("nextid", &Router::new().get(&API_METHOD_BRIDGE_NEXTID)),
+    ("nodes", &Router::new().get(&API_METHOD_BRIDGE_NODES)),
+    ("remotes", &Router::new().get(&API_METHOD_BRIDGE_REMOTES)),
+    (
+        "settings",
+        &Router::new()
+            .get(&API_METHOD_BRIDGE_GET_SETTINGS)
+            .post(&API_METHOD_BRIDGE_PUT_SETTINGS)
+    ),
+    ("start", &Router::new().post(&API_METHOD_BRIDGE_START)),
+    ("storages", &Router::new().get(&API_METHOD_BRIDGE_STORAGES)),
     ("ui", &UI_ROUTER),
 ]);
 

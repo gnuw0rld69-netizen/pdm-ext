@@ -115,6 +115,31 @@ pub(crate) async fn nextid(access: &Access, remote: &str, node: Option<&str>) ->
     pve_get(&remote, &format!("/api2/extjs/cluster/nextid?vmid={floor}")).await
 }
 
+/// Put the next free cluster VMID into `params[key]` when that key was omitted.
+pub(crate) async fn fill_free_vmid(
+    access: &Access,
+    remote: &str,
+    node: &str,
+    params: &mut Map<String, Value>,
+    key: &str,
+) -> Result<(), Error> {
+    if params.contains_key(key) {
+        return Ok(());
+    }
+    let assigned = nextid(access, remote, Some(node)).await?;
+    let number = match &assigned {
+        Value::String(text) => text
+            .parse::<u64>()
+            .map_err(|_| http_err!(BAD_GATEWAY, "remote did not return a VMID"))?,
+        Value::Number(number) => number
+            .as_u64()
+            .ok_or_else(|| http_err!(BAD_GATEWAY, "remote did not return a VMID"))?,
+        _ => http_bail!(BAD_GATEWAY, "remote did not return a VMID"),
+    };
+    params.insert(key.to_string(), Value::from(vmid_in_range(number)?));
+    Ok(())
+}
+
 pub(crate) fn list_pve_remotes(access: &Access) -> Result<Value, Error> {
     let mut remotes = Vec::new();
     for (id, remote) in access.remotes()? {

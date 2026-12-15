@@ -125,7 +125,8 @@
         <label>Node
           <select id="node" required><option value="">Select a remote</option></select>
         </label>
-        <label>VMID <input id="vmid" type="number" min="100" max="999999999" required></label>
+        <label>VMID <input id="vmid" type="number" min="100" max="999999999"></label>
+        <label>Assign free VMID <input id="vmid-auto" type="checkbox" checked></label>
         <label>Name <input id="name" required></label>
         <label>OS type
           <select id="ostype">
@@ -208,7 +209,8 @@
         <label>Remote <select id="clone-remote" required></select></label>
         <label>Node <select id="clone-node" required></select></label>
         <label>Source VMID <input id="clone-source" type="number" min="100" required></label>
-        <label>New VMID <input id="clone-newid" type="number" min="100" required></label>
+        <label>New VMID <input id="clone-newid" type="number" min="100"></label>
+        <label>Assign free VMID <input id="clone-auto" type="checkbox" checked></label>
         <label>Name <input id="clone-name"></label>
         <label>Target storage <input id="clone-storage" placeholder="optional"></label>
         <label>Full clone <input id="clone-full" type="checkbox" checked></label>
@@ -219,7 +221,7 @@
     <pre id="out" hidden></pre>
   </main>
   <script>
-    var API = "/api2/json/ext/vm-create/bridge";
+    var API = "/api2/json/ext/create_vm";
     var settings = { vmid_start: 100, disk_storage: "", iso_storage: "", bridge: "" };
     var created = null;
     var vmidTouched = false;
@@ -340,7 +342,7 @@
       return remote.id || remote.remote || "";
     }
     function loadRemotes() {
-      // Documented at /ext/vm-create/bridge/remotes. The same rows are also
+      // Documented at /ext/create_vm/remotes. The same rows are also
       // GET /api2/json/remotes/remote, not /remotes: that path is only a directory index.
       return api("/remotes").catch(function () {
         return fetch("/api2/json/remotes/remote", { credentials: "same-origin", headers: headers() }).then(function (response) {
@@ -402,23 +404,36 @@
         if (!nodes.length) status("PDM returned no node for " + remote + ".", true);
       });
     }
-    function suggestVmid() {
-      var remote = document.getElementById("remote").value;
-      var node = document.getElementById("node").value;
-      if (!remote || !node || vmidTouched) return;
-      var path = "/nextid?remote=" + encodeURIComponent(remote) + "&node=" + encodeURIComponent(node);
-      api(path).then(function (data) {
+    function freeId(remote, node) {
+      if (!remote) return Promise.resolve("");
+      var path = "/nextid?remote=" + encodeURIComponent(remote);
+      if (node) path += "&node=" + encodeURIComponent(node);
+      return api(path).then(function (data) {
         var id = unwrap(data);
         if (id && typeof id === "object") id = id.data || id.vmid;
-        if (id !== undefined && id !== null && id !== "") document.getElementById("vmid").value = id;
+        return id === undefined || id === null ? "" : String(id);
+      });
+    }
+    function applyAuto(box, input, remote, node) {
+      input.readOnly = box.checked;
+      input.required = !box.checked;
+      if (!box.checked) return Promise.resolve();
+      return freeId(remote, node).then(function (id) {
+        if (id) input.value = id;
       }).catch(function (err) { status(String(err.message || err), true); });
+    }
+    function refreshFreeIds() {
+      return Promise.all([
+        applyAuto(document.getElementById("vmid-auto"), document.getElementById("vmid"), document.getElementById("remote").value, document.getElementById("node").value),
+        applyAuto(document.getElementById("clone-auto"), document.getElementById("clone-newid"), document.getElementById("clone-remote").value, document.getElementById("clone-node").value)
+      ]);
     }
     function loadNodeResources() {
       var remote = document.getElementById("remote").value;
       var node = document.getElementById("node").value;
       if (!remote || !node) return Promise.resolve();
       status("Loading " + remote + " / " + node + "…");
-      suggestVmid();
+      applyAuto(document.getElementById("vmid-auto"), document.getElementById("vmid"), remote, node);
       var remoteId = encodeURIComponent(remote);
       var nodeId = encodeURIComponent(node);
       var base = "/pve/remotes/" + remoteId;
@@ -503,11 +518,14 @@
     document.getElementById("iso-storage").addEventListener("change", loadIsos);
     document.getElementById("iso-storage").addEventListener("input", loadIsos);
     document.getElementById("vmid").addEventListener("input", function () { vmidTouched = true; });
+    document.getElementById("vmid-auto").addEventListener("change", refreshFreeIds);
+    document.getElementById("clone-auto").addEventListener("change", refreshFreeIds);
     document.getElementById("clone-remote").addEventListener("change", function () {
-      loadNodes(this.value, document.getElementById("clone-node")).catch(function (err) {
+      loadNodes(this.value, document.getElementById("clone-node")).then(refreshFreeIds).catch(function (err) {
         status(String(err.message || err), true);
       });
     });
+    document.getElementById("clone-node").addEventListener("change", refreshFreeIds);
     document.getElementById("settings").addEventListener("submit", function (event) {
       event.preventDefault();
       var body = {
@@ -525,12 +543,13 @@
         status("Settings saved.");
         vmidTouched = false;
         loadNodeResources();
+        refreshFreeIds();
       }).catch(function (err) { status(String(err.message || err), true); });
     });
     document.getElementById("create").addEventListener("submit", function (event) {
       event.preventDefault();
+      var autoVmid = document.getElementById("vmid-auto").checked;
       var params = {
-        vmid: Number(document.getElementById("vmid").value),
         name: document.getElementById("name").value,
         ostype: document.getElementById("ostype").value,
         memory: Number(document.getElementById("memory").value),
@@ -550,6 +569,7 @@
       if (params.scsi0 || params.ide2) {
         params.boot = "order=" + (params.scsi0 ? "scsi0" : "") + (params.scsi0 && params.ide2 ? ";" : "") + (params.ide2 ? "ide2" : "");
       }
+      if (!autoVmid) params.vmid = Number(document.getElementById("vmid").value);
       var extra = document.getElementById("extra").value.trim();
       if (extra) {
         try { Object.assign(params, JSON.parse(extra)); }
@@ -562,6 +582,7 @@
         body: JSON.stringify({
           remote: document.getElementById("remote").value,
           node: document.getElementById("node").value,
+          auto_vmid: autoVmid,
           params: params
         })
       }).then(function (result) {
@@ -570,7 +591,7 @@
         status("Created VM " + (result.vmid || params.vmid) + ".");
         show(result);
         vmidTouched = false;
-        suggestVmid();
+        refreshFreeIds();
       }).catch(function (err) { status(String(err.message || err), true); });
     });
     document.getElementById("start-created").addEventListener("click", function () {
@@ -586,10 +607,11 @@
     });
     document.getElementById("clone").addEventListener("submit", function (event) {
       event.preventDefault();
+      var autoVmid = document.getElementById("clone-auto").checked;
       var params = {
-        newid: Number(document.getElementById("clone-newid").value),
         full: document.getElementById("clone-full").checked
       };
+      if (!autoVmid) params.newid = Number(document.getElementById("clone-newid").value);
       var name = document.getElementById("clone-name").value;
       if (name) params.name = name;
       var storage = document.getElementById("clone-storage").value;
@@ -601,16 +623,19 @@
           remote: document.getElementById("clone-remote").value,
           node: document.getElementById("clone-node").value,
           vmid: Number(document.getElementById("clone-source").value),
+          auto_vmid: autoVmid,
           params: params
         })
       }).then(show).catch(function (err) { status(String(err.message || err), true); });
     });
 
+    applyAuto(document.getElementById("vmid-auto"), document.getElementById("vmid"), "", "");
+    applyAuto(document.getElementById("clone-auto"), document.getElementById("clone-newid"), "", "");
     adoptTheme();
     loadSettings().then(loadRemotes).then(function () {
       var remote = document.getElementById("remote").value;
       return loadNodes(remote, document.getElementById("node"));
-    }).then(loadNodeResources).catch(function (err) { status(String(err.message || err), true); });
+    }).then(loadNodeResources).then(refreshFreeIds).catch(function (err) { status(String(err.message || err), true); });
   </script>
 </body>
 </html>

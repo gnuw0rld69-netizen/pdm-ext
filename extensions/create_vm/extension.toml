@@ -1,4 +1,4 @@
-id = "vm-create"
+id = "create_vm"
 name = "Create VM"
 version = "0.1.0"
 abi = 1

@@ -2,7 +2,7 @@
 
 Стенд — это машина, где PDM уже установлен и отвечает на порту 8443. Исходники собираются рядом, готовые пакеты ставятся поверх установленных. Каталог `/usr` не заменяется деревом git.
 
-Мост создания VM вшит в бинарь API и в веб-интерфейс. Одного копирования `extensions/vm-create` недостаточно: без новых пакетов пункт Extensions и `/ext` не появятся.
+Мост создания VM вшит в бинарь API и в веб-интерфейс. Одного копирования `extensions/create_vm` недостаточно: без новых пакетов пункт Extensions и `/ext` не появятся.
 
 Версию `1.2.1` не поднимать. `debian/rules` сравнивает её с `debian/changelog`.
 
@@ -175,15 +175,15 @@ install -m755 extensions/target/release/pdm-ext /usr/local/sbin/pdm-ext
 Страница и манифест:
 
 ```bash
-install -dm755 /usr/lib/pdm/extensions/vm-create/ui
-install -m644 extensions/vm-create/extension.toml /usr/lib/pdm/extensions/vm-create/extension.toml
-install -m644 extensions/vm-create/ui/index.html /usr/lib/pdm/extensions/vm-create/ui/index.html
-pdm-ext enable vm-create --root /usr/lib/pdm/extensions/vm-create
+install -dm755 /usr/lib/pdm/extensions/create_vm/ui
+install -m644 extensions/create_vm/extension.toml /usr/lib/pdm/extensions/create_vm/extension.toml
+install -m644 extensions/create_vm/ui/index.html /usr/lib/pdm/extensions/create_vm/ui/index.html
+pdm-ext enable create_vm --root /usr/lib/pdm/extensions/create_vm
 pdm-ext list
 pdm-ext check
 ```
 
-`enable` пишет только `/etc/proxmox-datacenter-manager/extensions.d/vm-create.toml`. `remotes.cfg` и ACL не меняются. Демон подхватывает drop-in на следующем запросе `/ext`, рестарт для этого шага не обязателен. На стенде `pdm-ext check` после этого шага напечатал `1 extension(s) ok`.
+`enable` пишет только `/etc/proxmox-datacenter-manager/extensions.d/create_vm`. `remotes.cfg` и ACL не меняются. Демон подхватывает drop-in на следующем запросе `/ext`, рестарт для этого шага не обязателен.
 
 В интерфейсе пункт Extensions виден при `System.Audit` или `Resource.Audit`. Создание машины дополнительно требует `Resource.Create` на этом удалённом узле. Старт после создания требует `Resource.PowerManagement` на новой машине.
 
@@ -200,6 +200,6 @@ systemctl restart proxmox-datacenter-api proxmox-datacenter-privileged-api
 Каталог `/usr/lib/pdm/extensions` и drop-in можно оставить: старый демон их не читает. Удаление:
 
 ```bash
-pdm-ext disable vm-create
-rm -rf /usr/lib/pdm/extensions/vm-create
+pdm-ext disable create_vm
+rm -rf /usr/lib/pdm/extensions/create_vm
 ```

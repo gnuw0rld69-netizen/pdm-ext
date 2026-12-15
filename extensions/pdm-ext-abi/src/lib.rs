@@ -48,7 +48,7 @@ pub const MAX_REQUEST_BODY: usize = 1024 * 1024;
 /// Response body the manager will read from an extension. Larger responses are rejected.
 pub const MAX_RESPONSE_BODY: usize = 4 * 1024 * 1024;
 
-/// An extension id: `[a-z0-9][a-z0-9-]{0,31}`.
+/// An extension id: `[a-z0-9][a-z0-9_-]{0,31}`.
 pub fn valid_id(id: &str) -> bool {
     let mut chars = id.chars();
     match chars.next() {
@@ -56,7 +56,7 @@ pub fn valid_id(id: &str) -> bool {
         _ => return false,
     }
     id.len() <= 32
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
 /// A relative path that cannot escape `root` once joined, before canonicalization.
@@ -112,6 +112,7 @@ mod tests {
         assert!(valid_id("hello"));
         assert!(valid_id("a"));
         assert!(valid_id("ext-1"));
+        assert!(valid_id("create_vm"));
         assert!(!valid_id(""));
         assert!(!valid_id("Hello"));
         assert!(!valid_id("-hello"));

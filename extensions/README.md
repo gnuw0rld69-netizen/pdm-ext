@@ -9,7 +9,7 @@ workspace and do not share its package version.
 | `pdm-ext-manager` | Discovery, process lifetime, HTTP proxy. |
 | `pdm-ext-cli` | `pdm-ext` root tool: `list`, `check`, `enable`, `disable`. |
 | `examples/hello` | Sample extension. |
-| `vm-create` | Page-only QEMU create wizard. Uses the `pve-qemu-create` bridge; no binary. |
+| `create_vm` | Page-only QEMU create wizard. Uses the `pve-qemu-create` bridge; no binary. |
 
 See [docs/dev/extensions.md](../docs/dev/extensions.md).
 

@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn the_vm_create_manifest_opts_into_the_bridge() {
-        let text = include_str!("../../vm-create/extension.toml");
+        let text = include_str!("../../create_vm/extension.toml");
         let manifest = ExtensionManifest::parse(text).unwrap();
         assert_eq!(manifest.bridge, ["pve-qemu-create"]);
         assert!(manifest.command.is_none());

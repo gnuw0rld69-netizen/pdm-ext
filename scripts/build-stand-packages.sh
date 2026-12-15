@@ -7,7 +7,7 @@
 #
 # What production actually needs is not one deb. The API deb carries the
 # /ext seam and the create bridge. The UI deb carries the Extensions page.
-# The vm-create page and the pdm-ext tool stay outside those packages so an
+# The create_vm page and the pdm-ext tool stay outside those packages so an
 # extension release does not bump the core version 1.2.1.
 #
 # Usage, as root, from a checkout of this repository:
@@ -234,8 +234,8 @@ fi
 
 API_DEB="$(echo proxmox-datacenter-manager_[0-9]*.deb)"
 UI_DEB="$(echo proxmox-datacenter-manager-ui_[0-9]*.deb)"
-if [[ ! -f "$API_DEB" || ! -f "$UI_DEB" || ! -x pdm-ext || ! -f vm-create/extension.toml ]]; then
-    echo "bundle is incomplete; expected both debs, pdm-ext and vm-create/" >&2
+if [[ ! -f "$API_DEB" || ! -f "$UI_DEB" || ! -x pdm-ext || ! -f create_vm/extension.toml ]]; then
+    echo "bundle is incomplete; expected both debs, pdm-ext and create_vm/" >&2
     exit 1
 fi
 
@@ -258,10 +258,12 @@ systemctl restart proxmox-datacenter-api proxmox-datacenter-privileged-api
 systemctl is-active proxmox-datacenter-api proxmox-datacenter-privileged-api
 
 install -m755 pdm-ext /usr/local/sbin/pdm-ext
-install -dm755 /usr/lib/pdm/extensions/vm-create/ui
-install -m644 vm-create/extension.toml /usr/lib/pdm/extensions/vm-create/extension.toml
-install -m644 vm-create/ui/index.html /usr/lib/pdm/extensions/vm-create/ui/index.html
-pdm-ext enable vm-create --root /usr/lib/pdm/extensions/vm-create
+pdm-ext disable vm-create || true
+rm -rf /usr/lib/pdm/extensions/vm-create
+install -dm755 /usr/lib/pdm/extensions/create_vm/ui
+install -m644 create_vm/extension.toml /usr/lib/pdm/extensions/create_vm/extension.toml
+install -m644 create_vm/ui/index.html /usr/lib/pdm/extensions/create_vm/ui/index.html
+pdm-ext enable create_vm --root /usr/lib/pdm/extensions/create_vm
 pdm-ext list
 pdm-ext check
 
@@ -277,12 +279,12 @@ EOF
 stage_bundle() {
     log "stage ${STAGE}"
     rm -rf "$STAGE"
-    mkdir -p "${STAGE}/vm-create/ui"
+    mkdir -p "${STAGE}/create_vm/ui"
     cp -a "$API_DEB" "$UI_DEB" "$STAGE/"
     cp -a extensions/target/release/pdm-ext "${STAGE}/pdm-ext"
     chmod 755 "${STAGE}/pdm-ext"
-    cp -a extensions/vm-create/extension.toml "${STAGE}/vm-create/extension.toml"
-    cp -a extensions/vm-create/ui/index.html "${STAGE}/vm-create/ui/index.html"
+    cp -a extensions/create_vm/extension.toml "${STAGE}/create_vm/extension.toml"
+    cp -a extensions/create_vm/ui/index.html "${STAGE}/create_vm/ui/index.html"
     write_install_script
     cat > "${STAGE}/README.txt" << EOF
 PDM update bundle ${VERSION}
@@ -299,8 +301,8 @@ EOF
             "$(basename "$API_DEB")" \
             "$(basename "$UI_DEB")" \
             pdm-ext \
-            vm-create/extension.toml \
-            vm-create/ui/index.html \
+            create_vm/extension.toml \
+            create_vm/ui/index.html \
             install.sh \
             > SHA256SUMS
     )

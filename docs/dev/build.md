@@ -30,7 +30,8 @@ The resulting `.deb` files are left next to the source tree. Install the API pac
 package together; the API reports the UI version from the installed `ui-version` marker.
 
 For a host that already runs PDM, follow [build-stand.md](build-stand.md) instead of installing
-into an empty system.
+into an empty system. `scripts/build-stand-packages.sh` builds the same debs and packs them,
+with `pdm-ext` and the vm-create page, into an archive that can update another installed host.
 
 To work on the UI against an already running PDM, from `ui/`:
 

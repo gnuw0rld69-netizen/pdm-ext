@@ -363,6 +363,12 @@ fn use_bridge(rpcenv: &dyn RpcEnvironment, id: &str) -> Result<Access, Error> {
     returns: {
         type: Array,
         description: "PVE remotes visible to the caller. Each item has an `id`.",
+        items: {
+            type: Object,
+            description: "One PVE remote.",
+            properties: {},
+            additional_properties: true,
+        },
     },
     access: {
         permission: &Permission::Anybody,
@@ -461,6 +467,12 @@ async fn bridge_put_settings(
     returns: {
         type: Array,
         description: "Nodes reported by the remote. Each item has a `node` name.",
+        items: {
+            type: Object,
+            description: "One PVE node.",
+            properties: {},
+            additional_properties: true,
+        },
     },
     access: {
         permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),
@@ -521,6 +533,12 @@ async fn bridge_nextid(
     returns: {
         type: Array,
         description: "Enabled storages. `content` says whether a storage holds images or ISOs.",
+        items: {
+            type: Object,
+            description: "One storage.",
+            properties: {},
+            additional_properties: true,
+        },
     },
     access: {
         permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),
@@ -548,6 +566,12 @@ async fn bridge_storages(
     returns: {
         type: Array,
         description: "Bridge interfaces. Each item has an `iface` name.",
+        items: {
+            type: Object,
+            description: "One network interface.",
+            properties: {},
+            additional_properties: true,
+        },
     },
     access: {
         permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),
@@ -584,6 +608,12 @@ async fn bridge_networks(
     returns: {
         type: Array,
         description: "Volumes. Use `volid`, for example `local:iso/image.iso`, as ide2.",
+        items: {
+            type: Object,
+            description: "One storage volume.",
+            properties: {},
+            additional_properties: true,
+        },
     },
     access: {
         permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),

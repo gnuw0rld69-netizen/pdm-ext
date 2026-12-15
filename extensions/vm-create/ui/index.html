@@ -219,7 +219,7 @@
     <pre id="out" hidden></pre>
   </main>
   <script>
-    var API = "/api2/json/ext/vm-create/api/bridge";
+    var API = "/api2/json/ext/vm-create/bridge";
     var settings = { vmid_start: 100, disk_storage: "", iso_storage: "", bridge: "" };
     var created = null;
     var vmidTouched = false;
@@ -340,8 +340,8 @@
       return remote.id || remote.remote || "";
     }
     function loadRemotes() {
-      // The bridge list is filled by the rebuilt API. Until then the same data
-      // is GET /api2/json/remotes/remote, not /remotes: that path is only a directory index.
+      // Documented at /ext/vm-create/bridge/remotes. The same rows are also
+      // GET /api2/json/remotes/remote, not /remotes: that path is only a directory index.
       return api("/remotes").catch(function () {
         return fetch("/api2/json/remotes/remote", { credentials: "same-origin", headers: headers() }).then(function (response) {
           return response.text().then(function (text) {

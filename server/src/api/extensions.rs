@@ -845,7 +845,6 @@ const API_1: Router = Router::new()
     .match_all("b", &API_2);
 
 const API_PROXY: Router = Router::new()
-    .subdirs(&[("bridge", &BRIDGE_ROUTER)])
     .get(&API_METHOD_PROXY)
     .post(&API_METHOD_PROXY)
     .put(&API_METHOD_PROXY)
@@ -860,10 +859,15 @@ const UI_2: Router = Router::new().get(&API_METHOD_UI).match_all("c", &UI_3);
 const UI_1: Router = Router::new().get(&API_METHOD_UI).match_all("b", &UI_2);
 const UI_ROUTER: Router = Router::new().get(&API_METHOD_UI).match_all("a", &UI_1);
 
-const ITEM_SUBDIRS: proxmox_router::SubdirMap = &[
+// A router has one subroute. `match_all` on `/api` would replace a `bridge` child, so the
+// documented methods are a sibling. The page's old `/api/bridge` prefix is still handled by the
+// proxy intercept and is not a separate entry in the API viewer.
+#[sortable]
+const ITEM_SUBDIRS: SubdirMap = &sorted!([
     ("api", &API_PROXY),
+    ("bridge", &BRIDGE_ROUTER),
     ("ui", &UI_ROUTER),
-];
+]);
 
 const ITEM_ROUTER: Router = Router::new()
     .get(&API_METHOD_STATUS)

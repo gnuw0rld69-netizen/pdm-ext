@@ -490,8 +490,9 @@ async fn bridge_nodes(
 
 /// Suggest the next free VMID.
 ///
-/// The suggestion is not below the configured start and is after the highest guest on `node` when
-/// that node is given. PVE still chooses the next id that is free on the whole cluster.
+/// The suggestion is not below the configured start. Occupied ids on the cluster, and on `node`
+/// when it is given, are skipped. PVE `nextid?vmid=` is not used: that parameter asserts one id
+/// instead of searching upward.
 #[api(
     input: {
         properties: {
@@ -504,8 +505,8 @@ async fn bridge_nodes(
         },
     },
     returns: {
-        description: "Next free VMID.",
-        type: String,
+        description: "Next free VMID, not below the configured start.",
+        type: Integer,
     },
     access: {
         permission: &Permission::Privilege(&["resource", "{remote}"], PRIV_RESOURCE_AUDIT, false),

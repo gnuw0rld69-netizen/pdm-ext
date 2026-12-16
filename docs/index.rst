@@ -27,6 +27,7 @@ in the section entitled "GNU Free Documentation License".
    remotes.rst
    ceph.rst
    guests.rst
+   create-vm-api.rst
    automated-installations.rst
    views.rst
    subscription-registry.rst

@@ -141,7 +141,7 @@ PVE-remote, которые этот вход может видеть. Выклю
 
 .. code-block:: json
 
-   [{"id": "nl-nl1-srv-pve-08"}]
+   [{"id": "pve-01"}]
 
 Токена в объекте нет.
 
@@ -256,8 +256,8 @@ PVE ``cluster/nextid?vmid=N`` здесь не вызывается: этот п�
 .. code-block:: json
 
    {
-     "remote": "nl-nl1-srv-pve-08",
-     "node": "pve1",
+     "remote": "pve-01",
+     "node": "pve-01",
      "auto_vmid": true,
      "params": {
        "name": "web",
@@ -287,13 +287,13 @@ PVE ``cluster/nextid?vmid=N`` здесь не вызывается: этот п�
 .. code-block:: json
 
    {
-     "remote": "nl-nl1-srv-pve-08",
-     "node": "pve1",
+     "remote": "pve-01",
+     "node": "pve-01",
      "vmid": 151,
      "upid": "UPID:pve1:..."
    }
 
-``upid`` — задача PVE, не задача PDM.
+``upid`` — задача PVE, не  PDM.
 
 Разрешённые ключи ``params``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -342,8 +342,8 @@ PVE ``cluster/nextid?vmid=N`` здесь не вызывается: этот п�
 .. code-block:: json
 
    {
-     "remote": "nl-nl1-srv-pve-08",
-     "node": "pve1",
+     "remote": "pve-01",
+     "node": "pve-01",
      "vmid": 100,
      "auto_vmid": true,
      "params": {
@@ -376,8 +376,8 @@ PDM. Привилегия на другой VMID не подходит. Прив
 .. code-block:: json
 
    {
-     "remote": "nl-nl1-srv-pve-08",
-     "node": "pve1",
+     "remote": "pve-01",
+     "node": "pve-01",
      "vmid": 151
    }
 
@@ -391,5 +391,5 @@ PDM. Привилегия на другой VMID не подходит. Прив
    curl --cookie 'PDMAuthCookie=<ticket>' \
      --header 'CSRFPreventionToken: <token>' \
      --header 'Content-Type: application/json' \
-     --data '{"remote":"nl-nl1-srv-pve-08","node":"pve1","auto_vmid":true,"params":{"name":"web","memory":2048,"cores":2}}' \
+     --data '{"remote":"pve-01","node":"pve01","auto_vmid":true,"params":{"name":"web","memory":2048,"cores":2}}' \
      'https://<pdm>:8443/api2/json/ext/create_vm/create'

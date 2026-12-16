@@ -63,7 +63,20 @@
     }
     .span-2 { grid-column: 1 / -1; }
     label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-    input, select, textarea {
+    label.check {
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      min-height: 32px;
+      font-size: 14px;
+    }
+    label.check input {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      flex: 0 0 auto;
+    }
+    input:not([type="checkbox"]), select, textarea {
       width: 100%;
       min-height: 32px;
       padding: 4px 8px;
@@ -113,8 +126,8 @@
   </header>
   <nav>
     <button type="button" id="tab-create" aria-pressed="true">Create</button>
-    <button type="button" id="tab-settings" aria-pressed="false">Settings</button>
     <button type="button" id="tab-clone" aria-pressed="false">Clone</button>
+    <button type="button" id="tab-settings" aria-pressed="false">Settings</button>
   </nav>
   <main>
     <form id="create">
@@ -126,7 +139,7 @@
           <select id="node" required><option value="">Select a remote</option></select>
         </label>
         <label>VMID <input id="vmid" type="number" min="100" max="999999999"></label>
-        <label>Assign free VMID <input id="vmid-auto" type="checkbox" checked></label>
+        <label class="check"><input id="vmid-auto" type="checkbox" checked> Assign free VMID</label>
         <label>Name <input id="name" required></label>
         <label>OS type
           <select id="ostype">
@@ -210,10 +223,10 @@
         <label>Node <select id="clone-node" required></select></label>
         <label>Source VMID <input id="clone-source" type="number" min="100" required></label>
         <label>New VMID <input id="clone-newid" type="number" min="100"></label>
-        <label>Assign free VMID <input id="clone-auto" type="checkbox" checked></label>
+        <label class="check"><input id="clone-auto" type="checkbox" checked> Assign free VMID</label>
         <label>Name <input id="clone-name"></label>
         <label>Target storage <input id="clone-storage" placeholder="optional"></label>
-        <label>Full clone <input id="clone-full" type="checkbox" checked></label>
+        <label class="check"><input id="clone-full" type="checkbox" checked> Full clone</label>
       </div>
       <div class="actions"><button class="primary" type="submit">Clone</button></div>
     </form>
@@ -237,8 +250,18 @@
       } catch (err) {}
     }
     function csrf() {
-      try { return (window.parent.Proxmox && window.parent.Proxmox.CSRFPreventionToken) || ""; }
-      catch (err) { return ""; }
+      var windows = [window];
+      try { if (window.parent && window.parent !== window) windows.push(window.parent); } catch (err) {}
+      try { if (window.top && window.top !== window) windows.push(window.top); } catch (err) {}
+      for (var i = 0; i < windows.length; i++) {
+        try {
+          var proxmox = windows[i].Proxmox;
+          if (proxmox && proxmox.CSRFPreventionToken) return proxmox.CSRFPreventionToken;
+          var stored = windows[i].sessionStorage && windows[i].sessionStorage.getItem("CSRFToken");
+          if (stored) return stored;
+        } catch (err) {}
+      }
+      return "";
     }
     function status(text, isError) {
       var node = document.getElementById("status");

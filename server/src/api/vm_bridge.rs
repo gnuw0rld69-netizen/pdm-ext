@@ -4,7 +4,7 @@
 //! PDM already has, and only after the caller's privilege covers that remote. A privilege on one
 //! existing guest does not allow creating a guest on the remote.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Error;
@@ -102,17 +102,23 @@ pub(crate) async fn list_nodes(access: &Access, remote: &str) -> Result<Value, E
 }
 
 pub(crate) async fn nextid(access: &Access, remote: &str, node: Option<&str>) -> Result<Value, Error> {
-    let settings = read_settings();
-    let mut floor = next_floor(settings.vmid_start, None);
+    let start = read_settings().vmid_start.clamp(100, 999_999_999);
     let remote = pve_remote(access, remote, PRIV_RESOURCE_AUDIT)?;
+    // PVE `nextid?vmid=N` asserts that N itself is free. It does not search upward, so an
+    // occupied start such as 100 is a 400, not the next free id.
+    let mut used = match pve_get(&remote, "/api2/extjs/cluster/resources?type=vm").await {
+        Ok(data) => collect_vmids(&data),
+        Err(_) => HashSet::new(),
+    };
     if let Some(node) = node {
         let node = pve_name(node, "node")?;
-        let guests = pve_get(&remote, &format!("/api2/extjs/nodes/{node}/qemu")).await?;
-        floor = next_floor(settings.vmid_start, max_vmid(&guests));
+        for kind in ["qemu", "lxc"] {
+            if let Ok(guests) = pve_get(&remote, &format!("/api2/extjs/nodes/{node}/{kind}")).await {
+                used.extend(collect_vmids(&guests));
+            }
+        }
     }
-    // nextid?vmid=N is the next free cluster id at or above N, so a node-local
-    // suggestion cannot collide with a guest on another node.
-    pve_get(&remote, &format!("/api2/extjs/cluster/nextid?vmid={floor}")).await
+    Ok(Value::from(first_free(start, &used)?))
 }
 
 /// Put the next free cluster VMID into `params[key]` when that key was omitted.
@@ -515,17 +521,25 @@ pub(crate) fn write_settings(access: &Access, body: &[u8]) -> Result<Value, Erro
     Ok(serde_json::to_value(settings)?)
 }
 
-/// Next id to ask PVE for: not below the configured floor, and after the highest guest on the node.
-fn next_floor(start: u64, node_max: Option<u64>) -> u64 {
-    let start = start.clamp(100, 999_999_999);
-    match node_max {
-        Some(max) => start.max(max.saturating_add(1)).min(999_999_999),
-        None => start,
-    }
+fn collect_vmids(value: &Value) -> HashSet<u64> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(vmid_of)
+        .collect()
 }
 
-fn max_vmid(value: &Value) -> Option<u64> {
-    value.as_array()?.iter().filter_map(vmid_of).max()
+/// Lowest id at or above `start` that is not already a guest.
+fn first_free(start: u64, used: &HashSet<u64>) -> Result<u64, Error> {
+    let mut candidate = start.clamp(100, 999_999_999);
+    while used.contains(&candidate) {
+        if candidate == 999_999_999 {
+            http_bail!(BAD_REQUEST, "no free VMID at or above the configured start");
+        }
+        candidate += 1;
+    }
+    Ok(candidate)
 }
 
 fn vmid_of(item: &Value) -> Option<u64> {
@@ -539,11 +553,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn floor_follows_the_node_and_the_configured_start() {
-        assert_eq!(next_floor(100, None), 100);
-        assert_eq!(next_floor(200, None), 200);
-        assert_eq!(next_floor(100, Some(150)), 151);
-        assert_eq!(next_floor(300, Some(150)), 300);
-        assert_eq!(next_floor(1, None), 100);
+    fn first_free_skips_ids_already_in_use() {
+        let used = HashSet::from([100, 101, 150]);
+        assert_eq!(first_free(100, &used).unwrap(), 102);
+        assert_eq!(first_free(200, &used).unwrap(), 200);
+        assert_eq!(first_free(1, &used).unwrap(), 102);
     }
 }
